@@ -11,7 +11,7 @@ A staff clock-in / clock-out system for delivery-only ("dark") kitchens. A wall-
 
 Plain PHP + MySQL. No framework, no Composer, no build step — upload the files, run the installer, done.
 
-Part of the [MustrHQ](https://mustrhq.app) open-source set, alongside [MustrHQ Stock](https://github.com/MustrHQ/stock).
+Part of the [MustrHQ](https://mustrhq.app) open-source set, alongside [MustrHQ Stock](https://github.com/MustrHQ/stock) and [MustrHQ Recipes](https://github.com/MustrHQ/recipes).
 
 <p align="center">
   <img src="docs/screenshots/01-home.png" alt="MustrHQ Rota home: who is on shift, timecards that need fixing, and today's attendance" width="760">
