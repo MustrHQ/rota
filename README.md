@@ -23,6 +23,8 @@ Part of the [MustrHQ](https://mustrhq.app) open-source set, alongside [MustrHQ S
 
 ## What's built
 
+- **Area scheduling** — dated draft/posted weekly and daily schedules, area/kitchen manager permissions, segmented shifts and transfers, templates, bulk actions, time off, availability, coverage, manual forecasts and audit history. Read the [setup guide and scope limits](docs/AREA-SCHEDULING.md) before upgrading. This is an independent implementation and does not claim full UKG parity.
+
 - **Kiosk** (`kiosk/`) — tap name → PIN → clock in/out. Live wall clock and a per-person elapsed timer. A tablet is paired to the kiosk with a **code** (see below). If the code is tied to a brand, that kiosk shows only the staff assigned to that brand and tags their clock-ins with it automatically; a general code shows everyone and asks people who work more than one brand. Failed-PIN lockout.
 - **Home** — a welcome banner with a live clock, then tiles: *Manage timecards* (a **Must fix** count broken down into missed out-punches, unexcused absences and late-ins, plus **Clean timecards**, for today / this week / last week / this month), *On shift now*, *Today* (arrivals, late, no-shows, hours, labour cost so far) and *Quick links*.
 - **Exceptions** — every timecard problem for a period in one list, filterable by type, each with a one-click fix: set a missing clock-out, add a punch for an absence (pre-filled from the rota), or review a late arrival.
@@ -33,7 +35,7 @@ Part of the [MustrHQ](https://mustrhq.app) open-source set, alongside [MustrHQ S
 - **Brands & roles** — add, rename, activate/deactivate, delete.
 - **Schedules** — a lightweight recurring "expected start" per person per weekday (drives the late/no-show flags), a whole-team rota grid, and export of the rota as **CSV, PDF, or JPG**.
 - **Kiosks** — create and manage pairing codes for your tablets; optionally tie each to a brand.
-- **Admins** — add or remove admin accounts and change passwords (every admin has equal access).
+- **Admins** — owners add or remove accounts and change passwords. **Area access** restricts managers to assigned areas or kitchens; existing accounts remain owners until restricted.
 - **Reports** — hours and wage totals per staff and labour cost per brand for any date range, with CSV export.
 
 ---

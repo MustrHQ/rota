@@ -18,3 +18,7 @@ uploads/*
 Thumbs.db
 .idea/
 .vscode/
+
+# Development check output
+__pycache__/
+tests-http.log

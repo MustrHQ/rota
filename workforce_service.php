@@ -47,6 +47,18 @@ class RotaWorkspace
         foreach ($rows as &$r) { $r['segments']=json_decode($r['segments'],true); $r['paid_minutes']=rota_paid_minutes($r['segments']); } unset($r);
         return $rows;
     }
+    private function postedConflict(int $staff,string $start,string $end,int $excludeBrand=0,string $excludeWeek=''): bool
+    {
+        // Read only the latest publication of each kitchen/week. Do not disclose
+        // another area's employees or times in a validation response.
+        $rows=$this->rows('SELECT p.brand_id,p.week_start,p.payload FROM rota_publications p JOIN (SELECT brand_id,week_start,MAX(version) AS version FROM rota_publications GROUP BY brand_id,week_start) latest ON latest.brand_id=p.brand_id AND latest.week_start=p.week_start AND latest.version=p.version WHERE p.week_start>=? AND p.week_start<=?',
+            [(new DateTimeImmutable($start,new DateTimeZone('UTC')))->setTimezone($this->tz)->modify('-8 days')->format('Y-m-d'),(new DateTimeImmutable($end,new DateTimeZone('UTC')))->setTimezone($this->tz)->format('Y-m-d')]);
+        foreach ($rows as $r) {
+            if ((int)$r['brand_id']===$excludeBrand && $r['week_start']===$excludeWeek) continue;
+            foreach (json_decode($r['payload'],true,512,JSON_THROW_ON_ERROR) as $s) if ((int)$s['staff_id']===$staff && rota_overlap($start,$end,$s['starts_at'],$s['ends_at'])) return true;
+        }
+        return false;
+    }
     private function validateShift(array $d,int $brand,string $week,int $ignore=0): array
     {
         $staff=(int)($d['staff_id']??0); $role=(int)($d['role_id']??0);
@@ -138,6 +150,18 @@ class RotaWorkspace
                 if ($id) $this->run('UPDATE rota_shifts SET staff_id=?,role_id=?,starts_at=?,ends_at=?,label=?,comments=?,segments=?,updated_at=UTC_TIMESTAMP() WHERE id=?',array_merge(array_values($d),[$id]));
                 else $id=$this->insertShift($d,$brand,$week);
                 $this->audit($brand,'save_shift',$id,$old,$d);
+                $repeat=(int)($p['repeat_days']??1);
+                if ($repeat<1 || $repeat>7) throw new InvalidArgumentException('Repeat for 1 to 7 days within the selected week.');
+                for ($day=1;$day<$repeat;$day++) {
+                    $copy=$this->editable($d);
+                    foreach ($copy['segments'] as &$seg) {
+                        $seg['start_local']=(new DateTimeImmutable($seg['start_local']))->modify("+$day days")->format('Y-m-d\TH:i');
+                        $seg['end_local']=(new DateTimeImmutable($seg['end_local']))->modify("+$day days")->format('Y-m-d\TH:i');
+                        unset($seg['start_offset'],$seg['end_offset']);
+                    } unset($seg);
+                    $valid=$this->validateShift($copy,$brand,$week);$copyId=$this->insertShift($valid,$brand,$week);
+                    $this->audit($brand,'repeat_shift',$copyId,null,$valid);
+                }
             } elseif ($action==='bulk') {
                 $ids=array_values(array_unique(array_map('intval',$p['ids']??[]))); sort($ids);
                 if (!$ids || count($ids)>100) throw new InvalidArgumentException('Select between 1 and 100 shifts.');
@@ -168,7 +192,10 @@ class RotaWorkspace
                 if ($state['published_version']!==null && (int)$state['published_version']===(int)$state['version']) throw new InvalidArgumentException('This version is already posted.');
                 if (empty($p['confirmed'])) throw new InvalidArgumentException('Confirm the publication preview.');
                 // Validate again against current staff, leave and availability before posting.
-                foreach ($shifts as $s) $this->validateShift($this->editable($s),$brand,$week,(int)$s['id']);
+                foreach ($shifts as $s) {
+                    $this->validateShift($this->editable($s),$brand,$week,(int)$s['id']);
+                    if ($s['staff_id'] && $this->postedConflict((int)$s['staff_id'],$s['starts_at'],$s['ends_at'],$brand,$week)) throw new InvalidArgumentException('A shift conflicts with a posted schedule in another kitchen or week. Repost the original schedule after removing that assignment first.');
+                }
                 $this->run('INSERT INTO rota_publications (brand_id,week_start,version,payload,posted_by,posted_at) VALUES (?,?,?,?,?,UTC_TIMESTAMP())',[$brand,$week,$state['version'],json_encode($shifts,JSON_THROW_ON_ERROR),$this->actor]);
                 $this->run('UPDATE rota_weeks SET published_version=version,published_at=UTC_TIMESTAMP() WHERE brand_id=? AND week_start=?',[$brand,$week]);
                 $this->audit($brand,'publish_week',null,null,['week'=>$week,'version'=>$state['version'],'shift_count'=>count($shifts)]);
@@ -204,7 +231,7 @@ class RotaWorkspace
                 $next=rota_request_transition($r['status'],(string)($p['transition']??''));
                 if ($next==='approved') {
                     $start=rota_instant($r['starts_on'].'T00:00',$this->tz); $end=rota_instant((new DateTimeImmutable($r['ends_on']))->modify('+1 day')->format('Y-m-d').'T00:00',$this->tz);
-                    if ($this->rows('SELECT id FROM rota_shifts WHERE staff_id=? AND starts_at<? AND ends_at>? LIMIT 1',[$r['staff_id'],$end,$start])) throw new InvalidArgumentException('Remove overlapping draft shifts before approving time off. Review and repost affected published weeks too.');
+                    if ($this->rows('SELECT id FROM rota_shifts WHERE staff_id=? AND starts_at<? AND ends_at>? LIMIT 1',[$r['staff_id'],$end,$start]) || $this->postedConflict((int)$r['staff_id'],$start,$end)) throw new InvalidArgumentException('Remove overlapping shifts and repost affected weeks before approving time off.');
                 }
                 $this->run('UPDATE rota_requests SET status=?,version=version+1,updated_at=UTC_TIMESTAMP() WHERE id=?',[$next,$r['id']]);
                 $this->audit($brand,'request_'.$next,(int)$r['id'],$r,['status'=>$next]);
@@ -212,7 +239,7 @@ class RotaWorkspace
                 $sid=(int)($p['staff_id']??0); $this->staff($sid,$brand,true);
                 $a=rota_instant((string)($p['start_local']??''),$this->tz,(string)($p['start_offset']??'')); $b=rota_instant((string)($p['end_local']??''),$this->tz,(string)($p['end_offset']??''));
                 $kind=(string)($p['kind']??''); if ($b<=$a || !in_array($kind,['available','unavailable','preferred_available','preferred_unavailable'],true)) throw new InvalidArgumentException('Choose a valid availability range and type.');
-                if ($kind==='unavailable' && $this->rows('SELECT id FROM rota_shifts WHERE staff_id=? AND starts_at<? AND ends_at>? LIMIT 1',[$sid,$b,$a])) throw new InvalidArgumentException('Resolve overlapping draft shifts before recording unavailability.');
+                if ($kind==='unavailable' && ($this->rows('SELECT id FROM rota_shifts WHERE staff_id=? AND starts_at<? AND ends_at>? LIMIT 1',[$sid,$b,$a]) || $this->postedConflict($sid,$a,$b))) throw new InvalidArgumentException('Resolve overlapping draft and posted shifts before recording unavailability.');
                 $this->run('INSERT INTO rota_availability (brand_id,staff_id,starts_at,ends_at,kind) VALUES (?,?,?,?,?)',[$brand,$sid,$a,$b,$kind]);
                 $this->audit($brand,'availability',(int)$this->pdo->lastInsertId(),null,[$sid,$a,$b,$kind]);
             } elseif ($action==='remove_availability' || $action==='remove_demand') {

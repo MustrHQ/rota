@@ -117,7 +117,7 @@ flash_render();
         <?php endforeach; ?>
         </tbody>
     </table></div>
-    <p class="hint">Every admin has the same access. You can't delete your own account or the last remaining admin.</p>
+    <p class="hint">Existing accounts have owner access unless restricted under <a href="workforce-access.php">Area access</a>. You can't delete your own account or the last remaining admin.</p>
 </div>
 
 <?php admin_footer(); ?>

@@ -32,3 +32,12 @@ jobs:
           ROTA_TEST_DB: rota_test
           ROTA_TEST_PASS: test-only-password
         run: php tests/workforce.php
+      - name: Test authenticated HTTP routes
+        env:
+          ROTA_TEST_DB: rota_test
+          ROTA_TEST_PASS: test-only-password
+        run: python3 tests/workforce-http.py
+      - name: Test DOM workflows
+        run: |
+          npm install --prefix "$RUNNER_TEMP/rota-ui" jsdom@27
+          NODE_PATH="$RUNNER_TEMP/rota-ui/node_modules" node tests/workforce-ui.cjs
