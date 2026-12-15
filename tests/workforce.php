@@ -1,99 +1,459 @@
 <?php
-require_once __DIR__ . '/../workforce_service.php';
-$passed=0;
-function ok($condition,string $name): void { global $passed; if(!$condition)throw new RuntimeException('FAIL: '.$name);$passed++;echo "PASS $name\n"; }
-function fails(callable $fn,string $name): void {try{$fn();}catch(InvalidArgumentException $e){ok(true,$name);return;}catch(DomainException $e){ok(true,$name);return;}catch(UnexpectedValueException $e){ok(true,$name);return;}throw new RuntimeException('FAIL expected rejection: '.$name);}
-$tz=new DateTimeZone('Europe/London');
-ok(rota_week('2026-12-20')==='2026-12-14','Sunday belongs to preceding Monday');
-fails(function(){rota_date('2026-02-30');},'invalid date rejected');
-fails(function()use($tz){rota_instant('2026-03-29T01:30',$tz);},'spring clock gap rejected');
-fails(function()use($tz){rota_instant('2026-10-25T01:30',$tz);},'ambiguous autumn time requires offset');
-ok(rota_instant('2026-10-25T01:30',$tz,'+01:00')==='2026-10-25 00:30:00','first autumn occurrence');
-ok(rota_instant('2026-10-25T01:30',$tz,'+00:00')==='2026-10-25 01:30:00','second autumn occurrence');
-ok(rota_minutes(rota_instant('2026-03-28T22:00',$tz),rota_instant('2026-03-29T06:00',$tz))===420,'overnight spring shift counts seven elapsed hours');
-ok(rota_minutes(rota_instant('2026-10-24T22:00',$tz),rota_instant('2026-10-25T06:00',$tz))===540,'overnight autumn shift counts nine elapsed hours');
-ok(!rota_overlap('09','10','10','11'),'adjacent shifts do not overlap');
-ok(rota_overlap('09','11','10','12'),'crossing shifts overlap');
-$segment=function($a,$b,$type='regular',$brand=1,$role=0){return ['type'=>$type,'start_local'=>$a,'end_local'=>$b,'brand_id'=>$brand,'role_id'=>$role];};
-$segs=rota_segments([$segment('2026-12-14T09:00','2026-12-14T12:00'),$segment('2026-12-14T12:00','2026-12-14T12:30','break'),$segment('2026-12-14T12:30','2026-12-14T17:00')],$tz);
-ok(rota_paid_minutes($segs)===450,'break excluded from paid minutes');
-fails(function()use($segment,$tz){rota_segments([$segment('2026-12-14T09:00','2026-12-14T12:00'),$segment('2026-12-14T13:00','2026-12-14T14:00')],$tz);},'segment gaps rejected');
-fails(function()use($segment,$tz){rota_segments([$segment('2026-12-14T09:00','2026-12-15T10:00')],$tz);},'shifts over 24h rejected');
-ok(rota_request_transition('submitted','approve')==='approved','approve submitted request');
-ok(rota_request_transition('approved','request_cancel')==='cancel_submitted','approved cancellation requires a decision');
-ok(rota_request_transition('cancel_submitted','refuse_cancel')==='approved','refused cancellation restores approval');
-fails(function(){rota_request_transition('refused','approve');},'invalid request transition rejected');
-ok(rota_csv_cell('=SUM(A1)')==="'=SUM(A1)",'CSV formula escaped');
+require_once __DIR__ . "/../workforce_service.php";
+$passed = 0;
+function ok($condition, string $name): void
+{
+    global $passed;
+    if (!$condition) {
+        throw new RuntimeException("FAIL: " . $name);
+    }
+    $passed++;
+    echo "PASS $name\n";
+}
+function fails(callable $fn, string $name): void
+{
+    try {
+        $fn();
+    } catch (InvalidArgumentException $e) {
+        ok(true, $name);
+        return;
+    } catch (DomainException $e) {
+        ok(true, $name);
+        return;
+    } catch (UnexpectedValueException $e) {
+        ok(true, $name);
+        return;
+    }
+    throw new RuntimeException("FAIL expected rejection: " . $name);
+}
+$tz = new DateTimeZone("Europe/London");
+ok(
+    rota_week("2026-12-20") === "2026-12-14",
+    "Sunday belongs to preceding Monday",
+);
+fails(function () {
+    rota_date("2026-02-30");
+}, "invalid date rejected");
+fails(function () use ($tz) {
+    rota_instant("2026-03-29T01:30", $tz);
+}, "spring clock gap rejected");
+fails(function () use ($tz) {
+    rota_instant("2026-10-25T01:30", $tz);
+}, "ambiguous autumn time requires offset");
+ok(
+    rota_instant("2026-10-25T01:30", $tz, "+01:00") === "2026-10-25 00:30:00",
+    "first autumn occurrence",
+);
+ok(
+    rota_instant("2026-10-25T01:30", $tz, "+00:00") === "2026-10-25 01:30:00",
+    "second autumn occurrence",
+);
+ok(
+    rota_minutes(
+        rota_instant("2026-03-28T22:00", $tz),
+        rota_instant("2026-03-29T06:00", $tz),
+    ) === 420,
+    "overnight spring shift counts seven elapsed hours",
+);
+ok(
+    rota_minutes(
+        rota_instant("2026-10-24T22:00", $tz),
+        rota_instant("2026-10-25T06:00", $tz),
+    ) === 540,
+    "overnight autumn shift counts nine elapsed hours",
+);
+ok(!rota_overlap("09", "10", "10", "11"), "adjacent shifts do not overlap");
+ok(rota_overlap("09", "11", "10", "12"), "crossing shifts overlap");
+$segment = function ($a, $b, $type = "regular", $brand = 1, $role = 0) {
+    return [
+        "type" => $type,
+        "start_local" => $a,
+        "end_local" => $b,
+        "brand_id" => $brand,
+        "role_id" => $role,
+    ];
+};
+$segs = rota_segments(
+    [
+        $segment("2026-12-14T09:00", "2026-12-14T12:00"),
+        $segment("2026-12-14T12:00", "2026-12-14T12:30", "break"),
+        $segment("2026-12-14T12:30", "2026-12-14T17:00"),
+    ],
+    $tz,
+);
+ok(rota_paid_minutes($segs) === 450, "break excluded from paid minutes");
+fails(function () use ($segment, $tz) {
+    rota_segments(
+        [
+            $segment("2026-12-14T09:00", "2026-12-14T12:00"),
+            $segment("2026-12-14T13:00", "2026-12-14T14:00"),
+        ],
+        $tz,
+    );
+}, "segment gaps rejected");
+fails(function () use ($segment, $tz) {
+    rota_segments([$segment("2026-12-14T09:00", "2026-12-15T10:00")], $tz);
+}, "shifts over 24h rejected");
+ok(
+    rota_request_transition("submitted", "approve") === "approved",
+    "approve submitted request",
+);
+ok(
+    rota_request_transition("approved", "request_cancel") ===
+        "cancel_submitted",
+    "approved cancellation requires a decision",
+);
+ok(
+    rota_request_transition("cancel_submitted", "refuse_cancel") === "approved",
+    "refused cancellation restores approval",
+);
+fails(function () {
+    rota_request_transition("refused", "approve");
+}, "invalid request transition rejected");
+ok(rota_csv_cell("=SUM(A1)") === "'=SUM(A1)", "CSV formula escaped");
 
-if (!getenv('ROTA_TEST_DB')) {echo "$passed domain tests passed. MySQL integration not requested.\n";exit;}
-$name=getenv('ROTA_TEST_DB');if(strpos($name,'rota_test')!==0)throw new RuntimeException('Tests require a disposable database named rota_test*.');
-$pdo=new PDO('mysql:host='.(getenv('ROTA_TEST_HOST')?:'127.0.0.1').';dbname='.$name.';charset=utf8mb4',getenv('ROTA_TEST_USER')?:'root',getenv('ROTA_TEST_PASS')?:'');
-$pdo->setAttribute(PDO::ATTR_ERRMODE,PDO::ERRMODE_EXCEPTION);$pdo->setAttribute(PDO::ATTR_DEFAULT_FETCH_MODE,PDO::FETCH_ASSOC);$pdo->setAttribute(PDO::ATTR_EMULATE_PREPARES,false);
-$sql=file_get_contents(__DIR__.'/../schema.sql');$sql=preg_replace('#/\*.*?\*/#s','',$sql);$sql=preg_replace('/--[^\r\n]*/','',$sql);
-foreach(array_filter(array_map('trim',explode(';',$sql))) as $st){if(preg_match('/^INSERT\s+INTO\s+(brands|roles)\b/i',$st,$m)&&(int)$pdo->query('SELECT COUNT(*) FROM '.$m[1])->fetchColumn())continue;$pdo->exec($st);}
-foreach(['owner','area','kitchen','outside'] as $u)$pdo->prepare('INSERT INTO admins(username,password_hash,created_at) VALUES(?,?,UTC_TIMESTAMP())')->execute([$u,password_hash('Test-password-37',PASSWORD_DEFAULT)]);
+if (!getenv("ROTA_TEST_DB")) {
+    echo "$passed domain tests passed. MySQL integration not requested.\n";
+    exit();
+}
+$name = getenv("ROTA_TEST_DB");
+if (strpos($name, "rota_test") !== 0) {
+    throw new RuntimeException(
+        "Tests require a disposable database named rota_test*.",
+    );
+}
+$pdo = new PDO(
+    "mysql:host=" .
+        (getenv("ROTA_TEST_HOST") ?: "127.0.0.1") .
+        ";dbname=" .
+        $name .
+        ";charset=utf8mb4",
+    getenv("ROTA_TEST_USER") ?: "root",
+    getenv("ROTA_TEST_PASS") ?: "",
+);
+$pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+$pdo->setAttribute(PDO::ATTR_DEFAULT_FETCH_MODE, PDO::FETCH_ASSOC);
+$pdo->setAttribute(PDO::ATTR_EMULATE_PREPARES, false);
+$sql = file_get_contents(__DIR__ . "/../schema.sql");
+$sql = preg_replace("#/\*.*?\*/#s", "", $sql);
+$sql = preg_replace('/--[^\r\n]*/', "", $sql);
+foreach (array_filter(array_map("trim", explode(";", $sql))) as $st) {
+    if (
+        preg_match("/^INSERT\s+INTO\s+(brands|roles)\b/i", $st, $m) &&
+        (int) $pdo->query("SELECT COUNT(*) FROM " . $m[1])->fetchColumn()
+    ) {
+        continue;
+    }
+    $pdo->exec($st);
+}
+foreach (["owner", "area", "kitchen", "outside"] as $u) {
+    $pdo->prepare(
+        "INSERT INTO admins(username,password_hash,created_at) VALUES(?,?,UTC_TIMESTAMP())",
+    )->execute([$u, password_hash("Test-password-37", PASSWORD_DEFAULT)]);
+}
 $pdo->exec("INSERT INTO rota_areas(id,name) VALUES(1,'Area A'),(2,'Area B')");
 $pdo->exec("INSERT INTO rota_kitchens(brand_id,area_id) VALUES(1,1),(2,2)");
-$pdo->exec("INSERT INTO rota_accounts(admin_id,access_role) VALUES(2,'area_manager'),(3,'kitchen_manager'),(4,'area_manager')");
-$pdo->exec('INSERT INTO rota_account_areas(admin_id,area_id) VALUES(2,1),(4,2)');$pdo->exec('INSERT INTO rota_account_kitchens(admin_id,brand_id) VALUES(3,1)');
-foreach(['Alex Example','Sam Sample'] as $n)$pdo->prepare('INSERT INTO staff(name,pin_hash,hourly_rate,created_at) VALUES(?,?,14,UTC_TIMESTAMP())')->execute([$n,password_hash('4938',PASSWORD_DEFAULT)]);
-$pdo->exec('INSERT INTO staff_brands(staff_id,brand_id) VALUES(1,1),(1,2),(2,1)');$pdo->exec('INSERT INTO staff_roles(staff_id,role_id) VALUES(1,1),(2,1)');
-$pdo->exec("INSERT INTO schedules(staff_id,dow,expected_start,expected_end) VALUES(1,1,'09:00','17:00')");
-$pdo->exec("INSERT INTO time_entries(staff_id,brand_id,clock_in,clock_out,created_at) VALUES(1,1,'2026-12-14 09:00:00','2026-12-14 17:00:00',UTC_TIMESTAMP())");
+$pdo->exec(
+    "INSERT INTO rota_accounts(admin_id,access_role) VALUES(2,'area_manager'),(3,'kitchen_manager'),(4,'area_manager')",
+);
+$pdo->exec(
+    "INSERT INTO rota_account_areas(admin_id,area_id) VALUES(2,1),(4,2)",
+);
+$pdo->exec("INSERT INTO rota_account_kitchens(admin_id,brand_id) VALUES(3,1)");
+foreach (["Alex Example", "Sam Sample"] as $n) {
+    $pdo->prepare(
+        "INSERT INTO staff(name,pin_hash,hourly_rate,created_at) VALUES(?,?,14,UTC_TIMESTAMP())",
+    )->execute([$n, password_hash("4938", PASSWORD_DEFAULT)]);
+}
+$pdo->exec(
+    "INSERT INTO staff_brands(staff_id,brand_id) VALUES(1,1),(1,2),(2,1)",
+);
+$pdo->exec("INSERT INTO staff_roles(staff_id,role_id) VALUES(1,1),(2,1)");
+$pdo->exec(
+    "INSERT INTO schedules(staff_id,dow,expected_start,expected_end) VALUES(1,1,'09:00','17:00')",
+);
+$pdo->exec(
+    "INSERT INTO time_entries(staff_id,brand_id,clock_in,clock_out,created_at) VALUES(1,1,'2026-12-14 09:00:00','2026-12-14 17:00:00',UTC_TIMESTAMP())",
+);
 // Re-run all schema DDL to verify additive idempotence on populated tables.
-foreach(array_filter(array_map('trim',explode(';',$sql))) as $st)if(!preg_match('/^INSERT\s+/i',$st))$pdo->exec($st);
-ok((int)$pdo->query('SELECT COUNT(*) FROM time_entries')->fetchColumn()===1,'upgrade preserves clock-ins');
-ok((int)$pdo->query('SELECT COUNT(*) FROM schedules')->fetchColumn()===1,'upgrade preserves recurring patterns');
-$app=new RotaWorkspace($pdo,2,$tz);$owner=new RotaWorkspace($pdo,1,$tz);$shop=new RotaWorkspace($pdo,3,$tz);
-ok($app->bootstrap()['role']==='area_manager','area manager default role');
-ok(count($app->bootstrap()['kitchens'])===1,'area sees only assigned kitchen');
-ok(count($shop->bootstrap()['kitchens'])===1,'kitchen manager scope');
-fails(function()use($app){$app->data(2,'2026-12-14');},'cross-area read blocked');
-$v=0;
-$send=function($p)use($app,&$v){$r=$app->mutate(array_merge(['brand_id'=>1,'week'=>'2026-12-14','version'=>$v],$p));$v=$app->data(1,'2026-12-14')['version'];return $r;};
-$p=['action'=>'save_shift','staff_id'=>1,'role_id'=>1,'label'=>'Morning','comments'=>'Synthetic test','segments'=>[$segment('2026-12-14T09:00','2026-12-14T17:00')]];
-fails(function()use($app,$p){$app->mutate(array_merge($p,['brand_id'=>2,'week'=>'2026-12-14','version'=>0]));},'cross-area write blocked');
-$send($p);$data=$app->data(1,'2026-12-14');$first=(int)$data['shifts'][0]['id'];
-ok(count($data['shifts'])===1&&$v===1,'draft shift saved with version');
-fails(function()use($app,$p){$app->mutate(array_merge($p,['brand_id'=>1,'week'=>'2026-12-14','version'=>0]));},'stale version blocked');
-fails(function()use($send,$p){$send($p);},'overlapping staff shift blocked');
-ok($app->data(1,'2026-12-14')['version']===$v,'failed action rolled back');
-$bad=$p;$bad['staff_id']=2;$bad['role_id']=2;fails(function()use($send,$bad){$send($bad);},'unqualified job assignment blocked');
-$bad=$p;$bad['segments'][0]['type']='transfer';$bad['segments'][0]['brand_id']=2;fails(function()use($send,$bad){$send($bad);},'transfer to unauthorised kitchen blocked');
-$send(['action'=>'publish','confirmed'=>1]);ok(count($app->data(1,'2026-12-14')['published'])===1,'publication snapshot created');
-fails(function()use($send){$send(['action'=>'publish','confirmed'=>1]);},'duplicate publication rejected');
-$changed=$p;$changed['id']=$first;$changed['label']='Changed draft';$send($changed);
-$data=$app->data(1,'2026-12-14');ok($data['published'][0]['label']==='Morning'&&$data['shifts'][0]['label']==='Changed draft','draft changes preserve posted snapshot');
-$open=$p;$open['staff_id']=0;$send($open);$openId=(int)$pdo->query('SELECT MAX(id) FROM rota_shifts')->fetchColumn();
-ok(count($app->data(1,'2026-12-14')['shifts'])===2,'open shift allowed');
-$send(['action'=>'bulk','mode'=>'assign','ids'=>[$openId],'staff_id'=>2]);
-$send(['action'=>'bulk','mode'=>'swap','ids'=>[$first,$openId]]);
-$swapped=$pdo->query('SELECT staff_id FROM rota_shifts WHERE id='.$first)->fetchColumn();ok((int)$swapped===2,'two assignments swapped atomically');
-$send(['action'=>'bulk','mode'=>'unassign','ids'=>[$openId]]);
-ok($pdo->query('SELECT staff_id FROM rota_shifts WHERE id='.$openId)->fetchColumn()===null,'unassign returns shift to open');
-$send(['action'=>'bulk','mode'=>'copy','ids'=>[$first],'days'=>3]);
-$copyId=(int)$pdo->query('SELECT MAX(id) FROM rota_shifts')->fetchColumn();ok((int)$pdo->query('SELECT COUNT(*) FROM rota_shifts')->fetchColumn()===3,'copy shifts within week');
-$send(['action'=>'bulk','mode'=>'delete','ids'=>[$copyId]]);
-$send(['action'=>'bulk','mode'=>'delete','ids'=>[$openId]]);
-$template=$p;$template['id']=$first;$template['staff_id']=2;$template['action']='save_template';$template['name']='Morning template';$send($template);
-ok(count($app->data(1,'2026-12-14')['templates'])===1,'template saved');
-fails(function()use($send){$send(['action'=>'availability','staff_id'=>1,'kind'=>'unavailable','start_local'=>'2026-12-14T09:00','end_local'=>'2026-12-14T17:00']);},'posted shift blocks unavailability after draft reassignment');
-$outside=$p;$outside['brand_id']=2;$outside['week']='2026-12-14';$outside['version']=0;$owner->mutate($outside);
-fails(function()use($owner){$owner->mutate(['action'=>'publish','brand_id'=>2,'week'=>'2026-12-14','version'=>1,'confirmed'=>1]);},'posted overlap across kitchens blocks publication');
-$outsideId=(int)$pdo->query('SELECT MAX(id) FROM rota_shifts')->fetchColumn();$owner->mutate(['action'=>'bulk','brand_id'=>2,'week'=>'2026-12-14','version'=>1,'mode'=>'delete','ids'=>[$outsideId]]);
-$send(['action'=>'request','staff_id'=>2,'starts_on'=>'2026-12-15','ends_on'=>'2026-12-15','paycode'=>'Annual leave','reason'=>'Test']);$request=(int)$pdo->lastInsertId();$request=(int)$pdo->query('SELECT MAX(id) FROM rota_requests')->fetchColumn();
-$send(['action'=>'request_transition','id'=>$request,'request_version'=>0,'transition'=>'approve']);
-$onLeave=$p;$onLeave['staff_id']=2;$onLeave['segments']=[$segment('2026-12-15T09:00','2026-12-15T17:00')];fails(function()use($send,$onLeave){$send($onLeave);},'approved leave blocks shift');
-fails(function()use($send,$request){$send(['action'=>'request_transition','id'=>$request,'request_version'=>0,'transition'=>'request_cancel']);},'stale request decision blocked');
-$send(['action'=>'request_transition','id'=>$request,'request_version'=>1,'transition'=>'request_cancel']);
-fails(function()use($send,$onLeave){$send($onLeave);},'pending cancellation still blocks shift');
-$send(['action'=>'request_transition','id'=>$request,'request_version'=>2,'transition'=>'approve_cancel']);$send($onLeave);
-$send(['action'=>'availability','staff_id'=>2,'kind'=>'unavailable','start_local'=>'2026-12-16T09:00','end_local'=>'2026-12-16T17:00']);
-$unavailable=$onLeave;$unavailable['segments']=[$segment('2026-12-16T09:00','2026-12-16T17:00')];fails(function()use($send,$unavailable){$send($unavailable);},'unavailability blocks shift');
-fails(function()use($send,$first){$send(['action'=>'bulk','mode'=>'delete','ids'=>[$first,999999]]);},'mixed invalid bulk rolls back');
-ok((bool)$pdo->query('SELECT id FROM rota_shifts WHERE id='.$first)->fetchColumn(),'valid bulk member survives rejected batch');
-$send(['action'=>'forecast','day'=>'2026-12-14','forecast_sales'=>500,'actual_sales'=>490,'budget_hours'=>16,'forecast_hours'=>17,'budget_cost'=>224,'opens_at'=>'08:00','closes_at'=>'22:00']);
-ok(count($app->data(1,'2026-12-14')['forecasts'])===1,'forecast persisted');
-ok((int)$pdo->query('SELECT COUNT(*) FROM rota_audit')->fetchColumn()>10,'mutations recorded in audit');
-$pdo->exec('DELETE FROM rota_account_areas WHERE admin_id=2');$revoked=new RotaWorkspace($pdo,2,$tz);fails(function()use($revoked){$revoked->data(1,'2026-12-14');},'area revocation effective next request');
+foreach (array_filter(array_map("trim", explode(";", $sql))) as $st) {
+    if (!preg_match("/^INSERT\s+/i", $st)) {
+        $pdo->exec($st);
+    }
+}
+ok(
+    (int) $pdo->query("SELECT COUNT(*) FROM time_entries")->fetchColumn() === 1,
+    "upgrade preserves clock-ins",
+);
+ok(
+    (int) $pdo->query("SELECT COUNT(*) FROM schedules")->fetchColumn() === 1,
+    "upgrade preserves recurring patterns",
+);
+$app = new RotaWorkspace($pdo, 2, $tz);
+$owner = new RotaWorkspace($pdo, 1, $tz);
+$shop = new RotaWorkspace($pdo, 3, $tz);
+ok($app->bootstrap()["role"] === "area_manager", "area manager default role");
+ok(
+    count($app->bootstrap()["kitchens"]) === 1,
+    "area sees only assigned kitchen",
+);
+ok(count($shop->bootstrap()["kitchens"]) === 1, "kitchen manager scope");
+fails(function () use ($app) {
+    $app->data(2, "2026-12-14");
+}, "cross-area read blocked");
+$v = 0;
+$send = function ($p) use ($app, &$v) {
+    $r = $app->mutate(
+        array_merge(
+            ["brand_id" => 1, "week" => "2026-12-14", "version" => $v],
+            $p,
+        ),
+    );
+    $v = $app->data(1, "2026-12-14")["version"];
+    return $r;
+};
+$p = [
+    "action" => "save_shift",
+    "staff_id" => 1,
+    "role_id" => 1,
+    "label" => "Morning",
+    "comments" => "Synthetic test",
+    "segments" => [$segment("2026-12-14T09:00", "2026-12-14T17:00")],
+];
+fails(function () use ($app, $p) {
+    $app->mutate(
+        array_merge($p, [
+            "brand_id" => 2,
+            "week" => "2026-12-14",
+            "version" => 0,
+        ]),
+    );
+}, "cross-area write blocked");
+$send($p);
+$data = $app->data(1, "2026-12-14");
+$first = (int) $data["shifts"][0]["id"];
+ok(count($data["shifts"]) === 1 && $v === 1, "draft shift saved with version");
+fails(function () use ($app, $p) {
+    $app->mutate(
+        array_merge($p, [
+            "brand_id" => 1,
+            "week" => "2026-12-14",
+            "version" => 0,
+        ]),
+    );
+}, "stale version blocked");
+fails(function () use ($send, $p) {
+    $send($p);
+}, "overlapping staff shift blocked");
+ok($app->data(1, "2026-12-14")["version"] === $v, "failed action rolled back");
+$bad = $p;
+$bad["staff_id"] = 2;
+$bad["role_id"] = 2;
+fails(function () use ($send, $bad) {
+    $send($bad);
+}, "unqualified job assignment blocked");
+$bad = $p;
+$bad["segments"][0]["type"] = "transfer";
+$bad["segments"][0]["brand_id"] = 2;
+fails(function () use ($send, $bad) {
+    $send($bad);
+}, "transfer to unauthorised kitchen blocked");
+$send(["action" => "publish", "confirmed" => 1]);
+ok(
+    count($app->data(1, "2026-12-14")["published"]) === 1,
+    "publication snapshot created",
+);
+fails(function () use ($send) {
+    $send(["action" => "publish", "confirmed" => 1]);
+}, "duplicate publication rejected");
+$changed = $p;
+$changed["id"] = $first;
+$changed["label"] = "Changed draft";
+$send($changed);
+$data = $app->data(1, "2026-12-14");
+ok(
+    $data["published"][0]["label"] === "Morning" &&
+        $data["shifts"][0]["label"] === "Changed draft",
+    "draft changes preserve posted snapshot",
+);
+$open = $p;
+$open["staff_id"] = 0;
+$send($open);
+$openId = (int) $pdo->query("SELECT MAX(id) FROM rota_shifts")->fetchColumn();
+ok(count($app->data(1, "2026-12-14")["shifts"]) === 2, "open shift allowed");
+$send([
+    "action" => "bulk",
+    "mode" => "assign",
+    "ids" => [$openId],
+    "staff_id" => 2,
+]);
+$send(["action" => "bulk", "mode" => "swap", "ids" => [$first, $openId]]);
+$swapped = $pdo
+    ->query("SELECT staff_id FROM rota_shifts WHERE id=" . $first)
+    ->fetchColumn();
+ok((int) $swapped === 2, "two assignments swapped atomically");
+$send(["action" => "bulk", "mode" => "unassign", "ids" => [$openId]]);
+ok(
+    $pdo
+        ->query("SELECT staff_id FROM rota_shifts WHERE id=" . $openId)
+        ->fetchColumn() === null,
+    "unassign returns shift to open",
+);
+$send(["action" => "bulk", "mode" => "copy", "ids" => [$first], "days" => 3]);
+$copyId = (int) $pdo->query("SELECT MAX(id) FROM rota_shifts")->fetchColumn();
+ok(
+    (int) $pdo->query("SELECT COUNT(*) FROM rota_shifts")->fetchColumn() === 3,
+    "copy shifts within week",
+);
+$send(["action" => "bulk", "mode" => "delete", "ids" => [$copyId]]);
+$send(["action" => "bulk", "mode" => "delete", "ids" => [$openId]]);
+$template = $p;
+$template["id"] = $first;
+$template["staff_id"] = 2;
+$template["action"] = "save_template";
+$template["name"] = "Morning template";
+$send($template);
+ok(count($app->data(1, "2026-12-14")["templates"]) === 1, "template saved");
+$repeat = $p;
+$repeat["staff_id"] = 2;
+$repeat["repeat_days"] = 2;
+$repeat["segments"] = [$segment("2026-12-17T09:00", "2026-12-17T17:00")];
+$send($repeat);
+$repeatIds = $pdo
+    ->query("SELECT id FROM rota_shifts WHERE starts_at>='2026-12-17 00:00:00'")
+    ->fetchAll(PDO::FETCH_COLUMN);
+ok(count($repeatIds) === 2, "repeat creates two dated shifts");
+$send(["action" => "bulk", "mode" => "delete", "ids" => $repeatIds]);
+$repeat["segments"] = [$segment("2026-12-20T09:00", "2026-12-20T17:00")];
+fails(function () use ($send, $repeat) {
+    $send($repeat);
+}, "repeat outside selected week rejected");
+ok(
+    (int) $pdo->query("SELECT COUNT(*) FROM rota_shifts")->fetchColumn() === 1,
+    "failed repeat rolls back first shift too",
+);
+fails(function () use ($send) {
+    $send([
+        "action" => "availability",
+        "staff_id" => 1,
+        "kind" => "unavailable",
+        "start_local" => "2026-12-14T09:00",
+        "end_local" => "2026-12-14T17:00",
+    ]);
+}, "posted shift blocks unavailability after draft reassignment");
+$outside = $p;
+$outside["brand_id"] = 2;
+$outside["week"] = "2026-12-14";
+$outside["version"] = 0;
+$owner->mutate($outside);
+fails(function () use ($owner) {
+    $owner->mutate([
+        "action" => "publish",
+        "brand_id" => 2,
+        "week" => "2026-12-14",
+        "version" => 1,
+        "confirmed" => 1,
+    ]);
+}, "posted overlap across kitchens blocks publication");
+$outsideId = (int) $pdo
+    ->query("SELECT MAX(id) FROM rota_shifts")
+    ->fetchColumn();
+$owner->mutate([
+    "action" => "bulk",
+    "brand_id" => 2,
+    "week" => "2026-12-14",
+    "version" => 1,
+    "mode" => "delete",
+    "ids" => [$outsideId],
+]);
+$send([
+    "action" => "request",
+    "staff_id" => 2,
+    "starts_on" => "2026-12-15",
+    "ends_on" => "2026-12-15",
+    "paycode" => "Annual leave",
+    "reason" => "Test",
+]);
+$request = (int) $pdo->lastInsertId();
+$request = (int) $pdo
+    ->query("SELECT MAX(id) FROM rota_requests")
+    ->fetchColumn();
+$send([
+    "action" => "request_transition",
+    "id" => $request,
+    "request_version" => 0,
+    "transition" => "approve",
+]);
+$onLeave = $p;
+$onLeave["staff_id"] = 2;
+$onLeave["segments"] = [$segment("2026-12-15T09:00", "2026-12-15T17:00")];
+fails(function () use ($send, $onLeave) {
+    $send($onLeave);
+}, "approved leave blocks shift");
+fails(function () use ($send, $request) {
+    $send([
+        "action" => "request_transition",
+        "id" => $request,
+        "request_version" => 0,
+        "transition" => "request_cancel",
+    ]);
+}, "stale request decision blocked");
+$send([
+    "action" => "request_transition",
+    "id" => $request,
+    "request_version" => 1,
+    "transition" => "request_cancel",
+]);
+fails(function () use ($send, $onLeave) {
+    $send($onLeave);
+}, "pending cancellation still blocks shift");
+$send([
+    "action" => "request_transition",
+    "id" => $request,
+    "request_version" => 2,
+    "transition" => "approve_cancel",
+]);
+$send($onLeave);
+$send([
+    "action" => "availability",
+    "staff_id" => 2,
+    "kind" => "unavailable",
+    "start_local" => "2026-12-16T09:00",
+    "end_local" => "2026-12-16T17:00",
+]);
+$unavailable = $onLeave;
+$unavailable["segments"] = [$segment("2026-12-16T09:00", "2026-12-16T17:00")];
+fails(function () use ($send, $unavailable) {
+    $send($unavailable);
+}, "unavailability blocks shift");
+fails(function () use ($send, $first) {
+    $send(["action" => "bulk", "mode" => "delete", "ids" => [$first, 999999]]);
+}, "mixed invalid bulk rolls back");
+ok(
+    (bool) $pdo
+        ->query("SELECT id FROM rota_shifts WHERE id=" . $first)
+        ->fetchColumn(),
+    "valid bulk member survives rejected batch",
+);
+$send([
+    "action" => "forecast",
+    "day" => "2026-12-14",
+    "forecast_sales" => 500,
+    "actual_sales" => 490,
+    "budget_hours" => 16,
+    "forecast_hours" => 17,
+    "budget_cost" => 224,
+    "opens_at" => "08:00",
+    "closes_at" => "22:00",
+]);
+ok(count($app->data(1, "2026-12-14")["forecasts"]) === 1, "forecast persisted");
+ok(
+    (int) $pdo->query("SELECT COUNT(*) FROM rota_audit")->fetchColumn() > 10,
+    "mutations recorded in audit",
+);
+$pdo->exec("DELETE FROM rota_account_areas WHERE admin_id=2");
+$revoked = new RotaWorkspace($pdo, 2, $tz);
+fails(function () use ($revoked) {
+    $revoked->data(1, "2026-12-14");
+}, "area revocation effective next request");
 echo "$passed tests passed including MySQL integration.\n";
