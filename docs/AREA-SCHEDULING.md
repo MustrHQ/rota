@@ -33,9 +33,17 @@ Open a date heading to see one day. Show metrics divides it into 60-minute or 15
 
 The grid search limits visible rows and selection. Bottom panels cover all loaded kitchens. Rule warnings reflect the most recently saved draft. The schedule continues to use Monday-based week keys, including for existing postings.
 
-Record breaks explicitly. This release does not calculate break placement from an automatic policy. The break warning is an operational reminder and is not a legal compliance determination.
+**Assign breaks** places one unpaid break near the midpoint of a qualifying work segment. Choose a work threshold and duration in minutes. The editable examples are 360 and 30 minutes. The editor skips existing breaks and excludes coded time. It keeps work on both sides of the break and never moves work between locations. Check the proposed times before applying. Multi-edit can place breaks on qualifying shifts together. This is an optional planning aid. No policy is enforced in the background.
 
 For an autumn clock-change time that occurs twice, choose the explicit UTC offset. Spring clock-gap times are rejected. The server stores UTC instants, and the configured app time zone controls display and local dates.
+
+### Pay codes and qualifications
+
+Run **Database update** after installing these files. The four new tables are additive. Existing schedules and older postings retain their current data. Tools → Pay codes & qualifications is scoped to one kitchen. Owners create named paid or unpaid codes, create skill and certification profiles, and assign them to employees with validity dates. An empty end date means no expiry. Managers can read the catalogue and use its entries. The server checks the current assigned profile through the last working minute of each segment, including overnight work, on save and at publication. Open shifts may carry profile requirements.
+
+Quick actions → Add pay code creates an employee entry for a specified number of minutes and supports repetition in the loaded week. The same action appears on an employee’s empty day cell. On a shift, choose **Override with pay code**. Select the full shift, the first half of working minutes, or a start time and amount. Review the proposed segments and optional open cover before applying. Existing breaks are preserved. To avoid double credit, use Edit shift for a shift that already contains a code. A replacement open shift retains the original job, work tags, qualification requirements and transfers. Personal shift notes are excluded from the open position.
+
+Paid codes count towards estimated paid hours and basic wages. Both paid and unpaid codes are excluded from staffed coverage and hours of work. These entries still reserve the employee's time. They do not change timecards, payroll, approved leave or leave banks. Scheduled and contract-day entitlement conversions are unavailable. The editor accepts up to 20 consecutive segments per shift.
 
 ### Templates and recurring patterns
 
@@ -90,14 +98,21 @@ The server re-reads role and area/kitchen scope on each request. Area and kitche
 | Requests and cancellation decisions | Manager-recorded workflow implemented |
 | Availability | Dated intervals and multi-segment repeats within the selected week |
 | Coverage and rule checks | Configurable operational checks implemented, with the scope limits above |
-| Forecasts and budgets | Manual figures, calculated hours and basic costs |
+| Forecasts and budgets | Daily figures, historical weekday sales suggestions, hourly sales, peak periods, calculated hours and basic costs |
 | Audit, CSV, print/PDF | Implemented |
-| Automatic break placement, schedule optimisation and demand forecasting | Not implemented |
+| Break placement | Optional per shift or multi-edit, with editable threshold and duration |
+| Optimisation and automated demand forecasting | Not implemented |
 | Staff self-service, shift offers/bidding, notification delivery | Not implemented |
-| All UKG pay codes, contract/skill profiles and rule semantics | Not established or replicated |
+| Pay codes and qualifications | Kitchen-specific codes and dated profile checks. UKG payroll and contract rules remain unverified. |
 | UKG integrations, payroll export equivalence, full report catalogue | Not implemented |
 | Drag and drop, copy and paste, undo and redo | Local staged shifts within the selected week |
 | Full UKG feature parity | Not claimed; account-visible discovery was incomplete |
+
+## Daily sales and peak periods
+
+Enter daily figures in Forecast & actuals. The optional estimate averages positive actual sales from at least two matching weekdays over the eight weeks before the selected week or today, whichever comes first. A stored zero may mean no actual was entered, so zeros are excluded. Review the included dates before using the suggestion. It never fills the schedule or saves automatically.
+
+Use Forecast sales by hour to enter amounts or distribute a daily total proportionally across opening minutes. Equal opening and closing times mean 24 hours. For overnight operations the early and late periods belong to the selected calendar day. The sum must match the daily total. Unchecking the option and saving removes that day’s breakdown. Spring and autumn days use their actual local hours. Show/Hide controls the forecast row and peak bars in daily Gantt view. Peak hours are the highest hourly sales slots when the series varies. Missing hourly series are excluded and the view identifies partial kitchen coverage.
 
 ## Verification
 

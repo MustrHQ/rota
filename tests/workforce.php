@@ -112,6 +112,28 @@ fails(function () {
 }, "invalid request transition rejected");
 ok(rota_csv_cell("=SUM(A1)") === "'=SUM(A1)", "CSV formula escaped");
 
+$coded = $segment("2026-12-14T10:00", "2026-12-14T11:00", "paycode");
+$coded["code_id"] = 1;
+$coded["paid"] = true;
+$parsed = rota_segments([$coded], $tz);
+ok(rota_paid_minutes($parsed) === 0, "browser cannot assert pay-code credit");
+$parsed[0]["paid"] = true;
+ok(rota_paid_minutes($parsed) === 60 && rota_work_minutes($parsed) === 0, "paid absences never supply worked time");
+fails(function () use ($tz, $segment) {
+    rota_segments([$segment("2026-12-14T10:00","2026-12-14T11:00","paycode")], $tz);
+}, "missing pay code rejected");
+fails(function () use ($tz, $segment) {
+    rota_segments([$segment("2026-12-14T10:00","2026-12-14T11:00","break")], $tz);
+}, "break-only shift rejected");
+fails(function () use ($tz, $segment) {
+    $g = $segment("2026-12-14T10:00","2026-12-14T11:00");
+    $g["tag"] = str_repeat("s",61);
+    rota_segments([$g], $tz);
+}, "long segment tags rejected");
+fails(function () use ($tz, $segment) {
+    rota_segments(array_fill(0,21,$segment("2026-12-14T10:00","2026-12-14T11:00")), $tz);
+}, "segment limit enforced");
+
 if (!getenv("ROTA_TEST_DB")) {
     echo "$passed domain tests passed. MySQL integration not requested.\n";
     exit();
@@ -538,6 +560,118 @@ fails(function () use ($app, $clash) {
 ok(!$app->data(1, $week)["availability"], "a failed availability series rolls back every segment");
 $app->mutate($available);
 ok(count($app->data(1, $week)["availability"]) === 2, "adjacent availability segments saved together");
+// Scheduling catalogue, qualification validity and pay-code accounting.
+$period = "2027-02-01";
+$change = function ($actor, $item, $brand = 1, $date = "2027-02-01") {
+    $data = $actor->data($brand, $date);
+    return $actor->mutate(array_merge($item, [
+        "brand_id"=>$brand, "week"=>$data["week"], "version"=>$data["version"],
+    ]));
+};
+$addCode = ["action"=>"add_pay_code", "short_name"=>"TRAIN", "name"=>"Training", "paid"=>1];
+fails(function () use ($change,$app,$addCode) {
+    $change($app,$addCode);
+}, "area managers cannot configure pay credit");
+$change($owner,$addCode);
+$change($owner,array_merge($addCode,["short_name"=>"ABS","name"=>"Unpaid absence","paid"=>0]));
+$change($owner,$addCode,2);
+fails(function () use ($change,$owner,$addCode) {
+    $change($owner,$addCode);
+}, "duplicate kitchen pay codes rejected");
+$change($owner,["action"=>"add_profile","name"=>"Lead"]);
+$catalogue = $app->data(1,$period)["catalogue"];
+ok($catalogue["installed"] && count($catalogue["codes"])===2, "catalogue returns only this kitchen's codes");
+$codes = array_column($catalogue["codes"],"id","short_name");
+$foreign = $owner->data(2,$period)["catalogue"]["codes"][0]["id"];
+$profile = $catalogue["profiles"][0]["id"];
+$holder = ["action"=>"set_staff_profile","profile_id"=>$profile,"staff_id"=>1,"valid_from"=>$period,
+    "valid_until"=>$period,"active"=>1,"revision"=>0];
+$change($owner,$holder);
+fails(function () use ($change,$owner,$holder) {
+    $change($owner,$holder);
+}, "stale profile edits rejected");
+$night = $segment($period."T22:00","2027-02-02T02:00");
+$night["profile_id"] = $profile;
+$night["tag"] = "Close";
+$nightShift = ["action"=>"save_shift","staff_id"=>1,"role_id"=>1,"segments"=>[$night]];
+fails(function () use ($change,$app,$nightShift) {
+    $change($app,$nightShift);
+}, "qualification must cover the shift after midnight");
+$nightShift["segments"][0]["end_local"]="2027-02-02T00:00";
+$change($app,$nightShift);
+ok($app->data(1,$period)["shifts"][0]["segments"][0]["tag"]==="Close","midnight finish uses preceding date and retains tag");
+$change($owner,array_merge($holder,["revision"=>1,"active"=>0]));
+fails(function () use ($change,$app) {
+    $change($app,["action"=>"publish","confirmed"=>1]);
+}, "posting rechecks deactivated certification");
+$change($owner,array_merge($holder,["revision"=>2,"valid_until"=>"2027-12-31"]));
+$g = $segment($period."T10:00",$period."T11:00","paycode");
+$g["paid"] = true;
+$g["code_id"] = $codes["ABS"];
+$absence = ["action"=>"save_shift","staff_id"=>2,"role_id"=>1,"segments"=>[$g]];
+fails(function () use ($change,$app,$absence) {
+    $bad = $absence;
+    $bad["staff_id"] = 0;
+    $change($app,$bad);
+}, "open pay code rejected");
+fails(function () use ($change,$app,$absence,$foreign) {
+    $bad = $absence;
+    $bad["segments"][0]["code_id"]=$foreign;
+    $change($app,$bad);
+}, "cross-kitchen pay code rejected");
+$change($app,$absence);
+$state = $app->data(1,$period);
+$record = $state["shifts"][0];
+ok($record["paid_minutes"]===0 && $record["segments"][0]["code_name"]==="Unpaid absence", "pay credit comes from owner settings");
+$absence["id"]=$record["id"];
+$absence["segments"][0]["code_id"]=$codes["TRAIN"];
+$absence["segments"][0]["paid"]=false;
+$replace = ["action"=>"save_workspace","batches"=>[[
+    "brand_id"=>1,"week"=>$period,"version"=>$state["version"],"changes"=>[$absence],
+]]];
+$app->mutate($replace);
+$change($app,["action"=>"publish","confirmed"=>1]);
+$posted = $app->data(1,$period)["published"];
+ok($posted[0]["paid_minutes"]===60 && $posted[0]["segments"][0]["short_name"]==="TRAIN","publication preserves approved code and credit");
+ok($posted[1]["segments"][0]["profile_name"]==="Lead", "posted snapshot contains qualification name");
+$shiftId = $posted[1]["id"];
+$badChange = $nightShift;
+$badChange["id"] = $shiftId;
+$badChange["staff_id"] = 2;
+$replace["batches"][0]["version"] = $app->data(1,$period)["version"];
+$replace["batches"][0]["changes"] = [["action"=>"bulk","mode"=>"delete","ids"=>[$record["id"]]],$badChange];
+fails(function () use ($app,$replace) {
+    $app->mutate($replace);
+}, "unqualified assignment aborts the entire draft save");
+ok(count($app->data(1,$period)["shifts"])===2,"failed reassignment restores removed coded shift");
+$replace["batches"][0]["changes"] = [$absence,$absence];
+fails(function () use ($app,$replace) {
+    $app->mutate($replace);
+}, "duplicate shift replacement rejected");
+$replace["batches"][0]["changes"] = [["action"=>"bulk","ids"=>[$record["id"]],"mode"=>"unassign"]];
+fails(function () use ($app,$replace) {
+    $app->mutate($replace);
+}, "unpaired temporary release rejected");
+
+// Hourly forecasts and clean rollback of invalid breakdowns.
+$forecast = ["action"=>"forecast","day"=>"2026-03-29","forecast_sales"=>23,"hourly_sales"=>array_fill(0,23,"1.00")];
+$change($app,$forecast,1,$forecast["day"]);
+$hourly = $app->data(1,$forecast["day"])["catalogue"]["hourly"];
+ok(count($hourly[$forecast["day"]])===23, "short clock day stores 23 hourly sales");
+fails(function () use ($app,$change,$forecast) {
+    $change($app,array_merge($forecast,["forecast_sales"=>21]),1,$forecast["day"]);
+}, "hourly sales total must match daily sales");
+ok((float) $app->data(1,$forecast["day"])["forecasts"][0]["forecast_sales"]===23.0, "invalid total rolls back daily forecast");
+$forecast["day"]="2026-10-25";
+fails(function () use ($app,$change,$forecast) {
+    $change($app,$forecast,1,$forecast["day"]);
+}, "weekday-length mismatch rejected on long clock day");
+$forecast["hourly_sales"]=array_fill(0,25,"0.92");
+$change($app,$forecast,1,$forecast["day"]);
+ok(count($app->data(1,$forecast["day"])["catalogue"]["hourly"][$forecast["day"]])===25, "both autumn hours kept");
+$forecast["hourly_sales"]=[];
+$change($app,$forecast,1,$forecast["day"]);
+ok(!$app->data(1,$forecast["day"])["catalogue"]["hourly"], "explicit clear removes only the hourly breakdown");
 $pdo->exec("DELETE FROM rota_account_areas WHERE admin_id=2");
 $revoked = new RotaWorkspace($pdo, 2, $tz);
 fails(function () use ($revoked) {

@@ -746,3 +746,36 @@ body.admin.has-side.workforce-page {display:block;background:#fff;font-family:Ar
 #workforce .wf-results label:has(input:checked) {background:#ebf2ff;}
 #workforce .wf-results label:hover {background:#f2f6fc;}
 #workforce #wfIntervalCount,#workforce #wfMatchCount {font-size:12px;color:#415576;margin:12px 0;}
+
+/* Pay codes, qualifications and break placement. */
+#workforce .wf-shift.has-code {border-left-color:#765293;background:#f6f2fb;}
+#workforce .wf-segment-strip .paycode,#workforce .wf-span-track .paycode {background:#815d9c;}
+#workforce .wf-segment-fields .wf-code-field {grid-column:1/-1;}
+#workforce .wf-dialog fieldset {border:1px solid #d5deeb;border-radius:4px;padding:12px;margin:12px 0;min-width:0;}
+#workforce .wf-dialog fieldset[hidden] {display:none!important;}
+#workforce .wf-dialog .wf-segment-fields label {min-width:0;}
+#workforce .wf-break-options,#workforce .wf-estimate {margin:14px 0;padding:12px;background:#f4f7fc;border-left:3px solid #01216c;}
+#workforce .wf-break-options>summary,#workforce .wf-estimate strong {font-weight:600;color:#01216c;cursor:pointer;}
+#workforce .wf-dialog p {margin:8px 0 12px;line-height:1.45;}
+#workforce .wf-record-list {margin:6px 0 16px;list-style:none;padding:0;}
+#workforce .wf-record-list li {border-bottom:1px solid #e2e8f0;padding:8px 0;overflow-wrap:anywhere;}
+#workforce .wf-record-list small {display:block;color:#556680;margin-top:4px;}
+#workforce .wf-dialog .wf-hour-fields {display:grid;grid-template-columns:repeat(auto-fit,minmax(96px,1fr));gap:6px;margin:12px 0 8px;}
+#workforce .wf-hour-fields input {width:100%;min-width:0;margin-bottom:3px;}
+#workforce .wf-dialog input[readonly] {background:#f1f4f9;}
+#workforce .wf-grid tbody .wf-sales-row th,#workforce .wf-grid tbody .wf-sales-row td {height:26px;background:#f6f8fc;font:11px/1.25 Arial,sans-serif;}
+#workforce .wf-grid tbody .wf-sales-row th {padding:5px 10px;font-weight:600;}
+#workforce .wf-sales-track {display:flex;height:100%;font-variant-numeric:tabular-nums;}
+#workforce .wf-sales-track span {min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1 1 0;text-align:center;border-right:1px solid #dce5f0;font-size:10px;line-height:26px;}
+#workforce .wf-sales-track .wf-no-sales {text-align:left;padding-left:10px;color:#58657b;}
+#workforce .wf-sales-track .is-peak {background:#ffe6b3;color:#5a3e09;}
+#workforce .wf-peak-band,#workforce .wf-clock-line {position:absolute;top:0;bottom:0;pointer-events:none;}
+#workforce .wf-peak-band {background:rgba(255,176,35,.13);}
+#workforce .wf-clock-line {width:1px;background:#bb3058;z-index:3;}
+#workforce .wf-gantt .wf-shift {z-index:1;}
+#workforce .wf-grid-wrap[data-interval="60"] .wf-daily.wf-gantt {min-width:1610px;}
+#workforce .wf-menu-panel {max-height: min(55vh,410px);overflow-y:auto;}
+@media print{
+    #workforce .wf-grid-wrap[data-interval] .wf-daily.wf-gantt {min-width:0!important;}
+    #workforce .wf-clock-line {display:none;}
+}

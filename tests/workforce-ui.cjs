@@ -82,7 +82,18 @@ const base = {
         max_week_minutes: 2880,
     },
     violations: [],
-    forecasts: [],
+    catalogue: {
+        installed:true,
+        codes:[
+            {id:10, name:"Paid training",short_name:"TRAIN",paid:1},
+            {id:11, name:"Unpaid absence",short_name:"ABS",paid:0},
+        ],
+        profiles:[{id:20,name:"Kitchen lead"}],
+        holders:[{staff_id:1,profile_id:20,valid_from:"2026-01-01",valid_until:"2026-12-14",active:1,revision:1}],
+        hourly:{"2026-12-14":Array.from({length:24},(_,i)=>i===12?100:0)},
+    },
+    forecasts: [{day:"2026-12-14",forecast_sales:100,opens_at:"09:00",closes_at:"17:00"}],
+    sales_history:[{day:"2026-12-07",actual_sales:80},{day:"2026-11-30",actual_sales:120},{day:"2026-12-08",actual_sales:300}],
     templates: [],
     audit: [],
     actuals: [],
@@ -113,7 +124,7 @@ w.fetch = async (url, opt) => {
               }
             : opt.method === "POST"
               ? { message: "Saved test draft" }
-              : base;
+              : p.week===base.week ? base : {...base,week:p.week,shifts:[],forecasts:[],demand:[]};
     return { ok: true, json: async () => structuredClone(payload) };
 };
 w.print = () => {};
@@ -198,6 +209,104 @@ const click = (selector, scope = w.document) => {
     choose("wfSnapshot","draft");
     const emptyCell=()=>w.document.querySelector('[data-cell-staff="2"][data-cell-date="2026-12-19"]');
     const context=()=>emptyCell().dispatchEvent(new w.MouseEvent("contextmenu",{bubbles:true,cancelable:true}));
+    const fields=()=>$("wfForm").elements;
+    const submitForm=async()=>{
+        await submit();
+        if($("dialogError")?.textContent)throw new Error($("dialogError").textContent);
+    };
+    const editField=(el,value)=>{
+        el.value=value;
+        el.dispatchEvent(new w.Event("change",{bubbles:true}));
+    };
+    const openAssigned=()=>click('[data-shift-key="1:1"] [data-command="edit"]');
+    command("catalogue");
+    assert.match($("wfForm").textContent,/Kitchen lead/);
+    assert.equal($("wfForm").querySelector("[data-setup]"),null);
+    command("close");
+    openAssigned();
+    editField(fields().profile_id,"20");
+    fields().tag.value="Example <tag>";
+    command("autoBreak");
+    assert.equal($("segments").children.length,3);
+    assert.equal($("segments").querySelectorAll('[name="profile_id"]')[2].value,"20");
+    assert.equal($("segments").querySelector('[name="tag"]').value,"Example <tag>");
+    assert.match($("wfSpan").textContent,/Paid 07:30/);
+    command("autoBreak");
+    assert.match($("dialogError").textContent,/already exists/);
+    command("close");
+    assert.equal(hasPending(),false);
+    openAssigned();
+    editField(fields().profile_id,"20");
+    fields().staff_id.value="2";
+    await submit();
+    assert.match($("dialogError").textContent,/valid Kitchen lead/);
+    assert.equal(hasPending(),false);
+    command("close");
+    openAssigned();
+    fields().profile_id.value="20";
+    fields().repeat_days.value="2";
+    await submit();
+    assert.match($("dialogError").textContent,/valid Kitchen lead/);
+    assert.equal(hasPending(),false);
+    command("close");
+    const override=()=>{
+        w.document.querySelector('[data-shift-key="1:1"]').dispatchEvent(new w.MouseEvent("contextmenu",{bubbles:true,cancelable:true}));
+        command("overrideCode");
+    };
+    override();
+    fields().code.value="10";
+    await submitForm();
+    assert.match($("wfForm").textContent,/Open shift/);
+    command("close");
+    assert.equal(hasPending(),false);
+    override();
+    fields().code.value="11";
+    editField(fields().mode,"partial");
+    editField(fields().start,"2026-12-14T11:00");
+    fields().minutes.value="90";
+    await submitForm();
+    assert.match($("wfForm").textContent,/Paid 06:30/);
+    assert.match($("wfForm").textContent,/11:00–12:30/);
+    await submitForm();
+    assert.match($("wfSavedState").textContent,/2 unsaved/);
+    assert.match(w.document.querySelector('[data-shift-key="1:1"]').textContent,/Unpaid absence/);
+    assert.equal(w.document.querySelectorAll(".wf-segment-strip .paycode").length,1);
+    choose("wfMode","day");
+    choose("wfDay","2026-12-14");
+    assert.equal(w.document.querySelectorAll(".wf-sales-row").length,2);
+    assert(w.document.querySelector(".wf-peak-band"));
+    if(!$("wfContent").querySelector(".wf-metric-row"))command("dailyMetrics");
+    choose("wfInterval","60");
+    const scheduled=()=>w.document.querySelectorAll(".wf-metric-row")[1].querySelectorAll(".wf-metric-track span");
+    assert.equal(scheduled()[10].textContent,"1");
+    assert.equal(scheduled()[11].textContent,"0");
+    assert.equal(scheduled()[13].textContent,"1");
+    command("undo");
+    assert.equal(scheduled()[11].textContent,"1");
+    override();
+    fields().code.value="10";
+    editField(fields().mode,"half");
+    fields().cover.checked=false;
+    await submitForm();
+    assert.match($("wfForm").textContent,/09:00–13:00/);
+    await submitForm();
+    assert.equal(scheduled()[9].textContent,"0");
+    assert.equal(scheduled()[14].textContent,"1");
+    command("undo");
+    choose("wfMode","week");
+    context();
+    command("cellCode");
+    assert.equal(fields().staff_id.value,"2");
+    assert.equal(fields().start.value,"2026-12-19T09:00");
+    fields().code.value="11";
+    fields().repeat.value="2";
+    await submitForm();
+    assert.match($("wfForm").textContent,/Paid 00:00/);
+    await submitForm();
+    assert.equal(w.document.querySelectorAll(".has-code").length,2);
+    command("undo");
+    assert.equal(posts().length,0);
+    assert.equal(hasPending(),false);
     context();
     command("cellRequest");
     assert.equal($("wfForm").elements.staff_id.value,"2");
@@ -296,6 +405,24 @@ const click = (selector, scope = w.document) => {
     assert.equal(availability.action,"availability_series");
     assert.equal(availability.intervals.length,2);
     assert.equal(availability.intervals[1].end_local,"2026-12-20T17:00");
+    click('[data-tab="forecast"]');
+    command("forecast");
+    assert.equal($("wfSalesHours").querySelectorAll("input").length,24);
+    assert.match($("wfForecastDetail").textContent,/across 2 matching/);
+    assert.equal($("wfUseEstimate").disabled,true);
+    click("#wfUseHours");
+    click("#wfUseEstimate");
+    assert.equal(fields().forecast_sales.value,"100.00");
+    click("#wfUseHours");
+    fields().opens_at.value="09:30";
+    fields().closes_at.value="11:00";
+    click("#wfSpreadSales");
+    assert.equal(fields().hourly_amount[9].value,"33.33");
+    assert.equal(fields().hourly_amount[10].value,"66.67");
+    await submitForm();
+    assert.equal(posts().at(-1).hourly_sales.length,24);
+    assert.equal(posts().at(-1).hourly_sales[10],"66.67");
+    click('[data-tab="schedule"]');
     for (const [week,sunday,ticks] of [["2026-03-23","2026-03-29",23],["2026-10-19","2026-10-25",25]]) {
         $("wfWeek").value=week;
         $("wfFilters").dispatchEvent(new w.Event("submit",{bubbles:true,cancelable:true}));
@@ -304,10 +431,15 @@ const click = (selector, scope = w.document) => {
         choose("wfInterval","60");
         choose("wfDay",sunday);
         assert.equal(w.document.querySelectorAll(".wf-hour-ruler span").length,ticks);
+        click('[data-tab="forecast"]');
+        command("forecast");
+        assert.equal($("wfSalesHours").querySelectorAll("input").length,ticks);
+        command("close");
+        click('[data-tab="schedule"]');
     }
     assert.equal(errors.length, 0, String(errors));
     console.log(
-        "PASS DOM workflows: area, tabs, stacked bars, grouped paste, metrics, date-scoped cell actions, multi-edit review, availability repeats, clock changes, shift cancellation, breaks, undo/redo, failed draft retention and reviewed posting",
+        "PASS DOM workflows: catalogue, automatic breaks, pay-code preview and cover, qualification expiry, sales forecasts, area, tabs, stacked bars, grouped paste, metrics, date-scoped cell actions, multi-edit review, availability repeats, clock changes, shift cancellation, breaks, undo/redo, failed draft retention and reviewed posting",
     );
 })()
     .catch((e) => {

@@ -80,3 +80,24 @@ CREATE TABLE IF NOT EXISTS rota_rules (
  min_rest_minutes INT NOT NULL DEFAULT 660, max_week_minutes INT NOT NULL DEFAULT 2880,
  FOREIGN KEY(brand_id) REFERENCES brands(id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- Catalogue entries belong to a single kitchen. Existing postings are never rewritten.
+CREATE TABLE IF NOT EXISTS rota_pay_codes (
+ id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY, brand_id INT UNSIGNED NOT NULL,
+ short_name VARCHAR(16) NOT NULL, name VARCHAR(80) NOT NULL, paid TINYINT(1) NOT NULL,
+ UNIQUE KEY rota_code_name(brand_id,short_name), FOREIGN KEY(brand_id) REFERENCES brands(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+CREATE TABLE IF NOT EXISTS rota_profiles (
+ id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY, brand_id INT UNSIGNED NOT NULL, name VARCHAR(100) NOT NULL,
+ UNIQUE KEY rota_profile_name(brand_id,name), FOREIGN KEY(brand_id) REFERENCES brands(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+CREATE TABLE IF NOT EXISTS rota_staff_profiles (
+ profile_id INT UNSIGNED NOT NULL, staff_id INT UNSIGNED NOT NULL, valid_from DATE NOT NULL, valid_until DATE DEFAULT NULL,
+ active TINYINT(1) NOT NULL DEFAULT 1, revision INT UNSIGNED NOT NULL DEFAULT 1,
+ PRIMARY KEY(profile_id,staff_id), FOREIGN KEY(profile_id) REFERENCES rota_profiles(id),
+ FOREIGN KEY(staff_id) REFERENCES staff(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+CREATE TABLE IF NOT EXISTS rota_hourly_sales (
+ brand_id INT UNSIGNED NOT NULL, day DATE NOT NULL, amounts TEXT NOT NULL,
+ PRIMARY KEY(brand_id,day), FOREIGN KEY(brand_id) REFERENCES brands(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

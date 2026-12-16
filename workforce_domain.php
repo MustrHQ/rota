@@ -80,12 +80,23 @@ function rota_paid_minutes(array $segments): int
 {
     $total = 0;
     foreach ($segments as $s) {
-        if ($s["type"] !== "break") {
+        if ($s["type"] !== "break" && ($s["type"] !== "paycode" || !empty($s["paid"]))) {
             $total += rota_minutes($s["start"], $s["end"]);
         }
     }
     return $total;
 }
+function rota_work_minutes(array $segments): int
+{
+    $minutes = 0;
+    foreach ($segments as $s) {
+        if (in_array($s["type"], ["regular", "transfer"], true)) {
+            $minutes += rota_minutes($s["start"], $s["end"]);
+        }
+    }
+    return $minutes;
+}
+
 function rota_segments(array $input, DateTimeZone $tz): array
 {
     if (!$input || count($input) > 20) {
@@ -98,10 +109,10 @@ function rota_segments(array $input, DateTimeZone $tz): array
     foreach ($input as $s) {
         if (
             !is_array($s) ||
-            !in_array($s["type"] ?? "", ["regular", "break", "transfer"], true)
+            !in_array($s["type"] ?? "", ["regular", "break", "transfer", "paycode"], true)
         ) {
             throw new InvalidArgumentException(
-                "Choose regular, break or transfer for every segment.",
+                "Choose a valid segment type.",
             );
         }
         $a = rota_instant(
@@ -119,7 +130,19 @@ function rota_segments(array $input, DateTimeZone $tz): array
                 "Segments must be consecutive, with an end after the start. Include breaks as segments.",
             );
         }
+        $tag = trim((string) ($s["tag"] ?? ""));
+        if (mb_strlen($tag) > 60) {
+            throw new InvalidArgumentException("Segment tags must be at most 60 characters.");
+        }
+        $code = $s["type"] === "paycode" ? (int) ($s["code_id"] ?? 0) : 0;
+        if ($s["type"] === "paycode" && $code < 1) {
+            throw new InvalidArgumentException("Select a configured pay code.");
+        }
         $out[] = [
+            "tag" => $tag,
+            "code_id" => $code,
+            "profile_id" => in_array($s["type"], ["regular", "transfer"], true)
+                ? (int) ($s["profile_id"] ?? 0) : 0,
             "type" => $s["type"],
             "start" => $a,
             "end" => $b,
@@ -130,10 +153,10 @@ function rota_segments(array $input, DateTimeZone $tz): array
     }
     if (
         rota_minutes($out[0]["start"], $end) > 1440 ||
-        rota_paid_minutes($out) < 1
+        (rota_work_minutes($out) === 0 && !in_array("paycode", array_column($out, "type"), true))
     ) {
         throw new InvalidArgumentException(
-            "A shift must contain paid work and last no more than 24 hours.",
+            "Include work or a pay code and stay within 24 elapsed hours.",
         );
     }
     return $out;

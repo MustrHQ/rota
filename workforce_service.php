@@ -2,8 +2,11 @@
 require_once __DIR__ . "/workforce_domain.php";
 require_once __DIR__ . "/workforce_access.php";
 
+require_once __DIR__ . "/workforce_catalogue.php";
+
 class RotaWorkspace
 {
+    use RotaCatalogue;
     private $pdo;
     private $actor;
     private $role;
@@ -205,6 +208,7 @@ class RotaWorkspace
             );
         }
         foreach ($seg as &$s) {
+            $this->checkSegment($brand, $staff, $s);
             if ($s["type"] === "transfer") {
                 $this->scope($s["brand_id"]);
                 if ($staff) {
@@ -370,6 +374,8 @@ class RotaWorkspace
             "demand" => $demand,
             "actuals" => $actuals,
             "rules" => $rules,
+            "catalogue" => $this->catalogue($brand, $week, $to),
+            "sales_history" => $this->forecastHistory($brand, $week),
             "violations" => $this->violations($brand, $week, $shifts, $rules),
             "forecasts" => $this->rows(
                 "SELECT * FROM rota_forecasts WHERE brand_id=? AND day>=? AND day<? ORDER BY day",
@@ -405,7 +411,7 @@ class RotaWorkspace
                 ];
             }
             if (
-                $s["paid_minutes"] > 360 &&
+                rota_work_minutes($s["segments"]) > 360 &&
                 !array_filter($s["segments"], function ($x) {
                     return $x["type"] === "break";
                 })
@@ -414,12 +420,12 @@ class RotaWorkspace
                     "severity" => "warning",
                     "shift_id" => $s["id"],
                     "message" =>
-                        "More than six paid hours without a recorded break.",
+                        "More than six hours of work without a recorded break.",
                 ];
             }
-            if ($s["staff_id"]) {
+            if ($s["staff_id"] && rota_work_minutes($s["segments"]) > 0) {
                 $sid = (int) $s["staff_id"];
-                $totals[$sid] = ($totals[$sid] ?? 0) + $s["paid_minutes"];
+                $totals[$sid] = ($totals[$sid] ?? 0) + rota_work_minutes($s["segments"]);
                 $near = $this->rows(
                     "SELECT starts_at,ends_at FROM rota_shifts WHERE staff_id=? AND id<>? AND starts_at<? AND ends_at>?",
                     [
@@ -488,7 +494,9 @@ class RotaWorkspace
                 $week,
                 (int) ($p["version"] ?? -1),
             );
-            if ($action === "save_shift") {
+            if (in_array($action, ["add_profile", "set_staff_profile", "add_pay_code"], true)) {
+                $this->changeCatalogue($brand, $action, $p);
+            } elseif ($action === "save_shift") {
                 $id = (int) ($p["id"] ?? 0);
                 $old = null;
                 if ($id) {
@@ -1073,6 +1081,12 @@ class RotaWorkspace
                         $close ?: null,
                     ]),
                 );
+                if (array_key_exists("hourly_sales", $p)) {
+                    $this->saveHourlySales($brand, $date, $p["hourly_sales"], $values[0]);
+                } elseif ($old && (float) $old[0]["forecast_sales"] !== (float) $values[0] &&
+                    isset($this->catalogue($brand, $date, (new DateTimeImmutable($date))->modify("+1 day")->format("Y-m-d"))["hourly"][$date])) {
+                    throw new InvalidArgumentException("Review the existing hourly breakdown before changing the forecast total.");
+                }
                 $this->audit($brand, "save_forecast", null, $old, [
                     "day" => $date,
                     "values" => $values,
@@ -1176,23 +1190,75 @@ class RotaWorkspace
             foreach ($batches as $batch) {
                 $this->weekLock($batch["brand_id"], $batch["week"], $batch["version"]);
             }
-            // Clear changed assignments across every kitchen before validating replacements.
-            // This permits a reviewed swap without temporarily double-booking an employee.
-            foreach (["bulk", "save_shift"] as $phase) {
-                foreach ($batches as &$batch) {
-                    foreach ($batch["changes"] as $change) {
-                        if ($change["action"] !== $phase) {
+            // Lock every touched row and keep the true before-image for the audit.
+            // Older clients send an unassign marker before each edited shift.
+            $originals = [];
+            foreach ($batches as $batch) {
+                $brand = $batch["brand_id"];
+                $week = $batch["week"];
+                $markers = [];
+                $edited = [];
+                foreach ($batch["changes"] as $change) {
+                    if ($change["action"] === "bulk" && $change["mode"] === "unassign") {
+                        $markers = array_merge($markers, array_map("intval", $change["ids"]));
+                        continue;
+                    }
+                    $delete = $change["action"] === "bulk";
+                    $ids = $delete ? $change["ids"] : [(int) ($change["id"] ?? 0)];
+                    if (!$ids) {
+                        throw new InvalidArgumentException("Select shifts to remove.");
+                    }
+                    foreach ($ids as $id) {
+                        $id = (int) $id;
+                        if (!$delete && $id === 0) {
                             continue;
                         }
-                        $this->mutate(array_merge($change, [
-                            "brand_id" => $batch["brand_id"],
-                            "week" => $batch["week"],
-                            "version" => $batch["version"],
-                        ]));
-                        $batch["version"]++;
+                        if ($id < 1 || isset($originals[$id])) {
+                            throw new InvalidArgumentException("Choose each existing shift only once.");
+                        }
+                        $row = $this->rows(
+                            "SELECT * FROM rota_shifts WHERE id=? AND brand_id=? AND week_start=? FOR UPDATE",
+                            [$id,$brand,$week]
+                        )[0] ?? null;
+                        if (!$row) {
+                            throw new DomainException("Shift not found in this kitchen and week.");
+                        }
+                        $originals[$id] = $row;
+                        if ($delete) {
+                            $this->run("DELETE FROM rota_shifts WHERE id=?", [$id]);
+                            $this->audit($brand, "delete_shift", $id, $row, null);
+                        } else {
+                            $edited[] = $id;
+                            // A temporary release is never validated as an open pay-code shift.
+                            $this->run("UPDATE rota_shifts SET staff_id=NULL WHERE id=?", [$id]);
+                        }
                     }
                 }
-                unset($batch);
+                if (array_diff($markers, $edited)) {
+                    throw new InvalidArgumentException("An unassignment marker needs a reviewed replacement.");
+                }
+            }
+            foreach ($batches as $batch) {
+                $brand = $batch["brand_id"];
+                $week = $batch["week"];
+                foreach ($batch["changes"] as $change) {
+                    if ($change["action"] !== "save_shift") {
+                        continue;
+                    }
+                    $id = (int) ($change["id"] ?? 0);
+                    $before = $id ? $originals[$id] : null;
+                    $d = $this->validateShift($change, $brand, $week, $id);
+                    if ($id) {
+                        $this->run(
+                            "UPDATE rota_shifts SET staff_id=?,role_id=?,starts_at=?,ends_at=?,label=?,comments=?,segments=?,updated_at=UTC_TIMESTAMP() WHERE id=?",
+                            array_merge(array_values($d), [$id])
+                        );
+                    } else {
+                        $id = $this->insertShift($d, $brand, $week);
+                    }
+                    $this->audit($brand, "save_shift", $id, $before, $d);
+                }
+                $this->bump($brand, $week);
             }
             $this->pdo->commit();
             return ["message" => "Saved all draft changes. Posted schedules are unchanged."];
@@ -1281,6 +1347,9 @@ class RotaWorkspace
             ))->setTimezone($this->tz);
             $d["segments"][] = [
                 "type" => $s["type"],
+                "profile_id" => (int) ($s["profile_id"] ?? 0),
+                "code_id" => (int) ($s["code_id"] ?? 0),
+                "tag" => $s["tag"] ?? "",
                 "start_local" => $a->format("Y-m-d\TH:i"),
                 "end_local" => $b->format("Y-m-d\TH:i"),
                 "start_offset" => $a->format("P"),
