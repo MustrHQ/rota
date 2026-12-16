@@ -617,14 +617,23 @@ body.admin.has-side.workforce-page {display:block;background:#fff;font-family:Ar
 #workforce .wf-dialog-head {padding:18px 20px;border-bottom:1px solid #d7dfe9;position:sticky;top:0;background:#fff;z-index:3;}
 #workforce .wf-dialog-head h2 {font:600 17px Arial,sans-serif;margin:0;}
 #workforce .wf-dialog-head .btn {font-size:22px;padding:0 5px;border:0;}
-#workforce #wfDialogBody {padding:18px 20px;}
+#workforce #wfDialogBody {padding:18px 20px 0;}
 #workforce .wf-dialog input,#workforce .wf-dialog select,#workforce .wf-dialog textarea {margin:5px 0 10px;min-height:30px;padding:6px 8px;border:1px solid #b8c4d3;border-radius:3px;font:12px Arial,sans-serif;}
 #workforce .wf-dialog input[type=checkbox] {width:14px!important;min-height:14px;height:14px;margin:0 5px 0 0;vertical-align:middle;}
 #workforce .wf-dialog label {font:12px Arial,sans-serif;}
 #workforce .wf-dialog .wf-form-grid {gap:10px;}
 #workforce .wf-dialog .wf-controls {padding:0;margin:10px 0;}
 #workforce .wf-dialog .wf-controls select {max-width:220px;}
-#workforce .wf-dialog .wf-actions {position:sticky;bottom:-18px;background:#fff;padding:12px 0 0;border-top:1px solid #dbe2ec;justify-content:flex-end;z-index:2;}
+#workforce .wf-dialog .wf-actions {
+    position:sticky;
+    bottom:0;
+    background:#fff;
+    margin-inline:-20px;
+    padding:12px 20px max(12px,env(safe-area-inset-bottom,0px));
+    border-top:1px solid #dbe2ec;
+    justify-content:flex-end;
+    z-index:2;
+}
 #workforce .wf-dialog .wf-actions .btn {border-radius:20px;padding:7px 18px;font-size:12px;}
 #workforce .wf-segment {background:#fff;border-top:1px solid #dbe2ec;border-bottom:1px solid #dbe2ec;border-radius:0;padding:12px 0;margin:10px 0;}
 #workforce .wf-segment-fields {grid-template-columns:1fr 1fr;gap:6px;}
