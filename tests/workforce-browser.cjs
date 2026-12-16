@@ -22,7 +22,7 @@ async function checkLayout(page, width, height) {
     assert(week.gridHeight >= 120 && week.dockBottom <= height + 1, "Usable grid and visible add-ons");
     assert.equal(week.header, "rgb(1, 33, 108)");
     await page.locator("summary").filter({hasText:"Quick actions"}).click();
-    await page.locator('[data-command="add"]').click();
+    await page.locator('.wf-menu[open] [data-command="add"]').click();
     const editor = page.locator("#wfDialog[open]");
     await editor.locator('[name="staff_id"]').selectOption("1");
     const date = await page.inputValue("#wfWeek");
@@ -82,9 +82,17 @@ async function run() {
         await page.click('button[type="submit"]');
         await page.goto(origin+"/admin/workforce.php");
         await page.locator(".wf-name-cell").first().waitFor();
+        const failures = [];
         for(const [width,height] of [[1440,900],[1024,768],[768,1024],[390,844],[360,740]]) {
-            await checkLayout(page,width,height);
+            try {
+                await checkLayout(page,width,height);
+            } catch(error) {
+                failures.push(width+"px: "+error.message.slice(0,500));
+                await page.reload();
+                await page.locator(".wf-name-cell").first().waitFor();
+            }
         }
+        assert.deepEqual(failures, []);
         assert.deepEqual(writes, []);
         assert.deepEqual(errors, []);
         console.log("PASS Chrome: five viewport sizes, pinned employee names, daily intervals, shift drawer and cancellation without schedule writes");
