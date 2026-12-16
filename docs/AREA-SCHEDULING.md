@@ -21,7 +21,7 @@ File rollback alone does not remove the additive tables. To reverse a release af
 
 ### Plan a week
 
-Choose an area, kitchen scope and week. Group by employee, job or kitchen. Use the daily timeline to compare planned shifts with recorded worked intervals. Search names, jobs or labels. Each dated shift belongs to the kitchen and local week in which it starts; an overnight end can fall in the next week.
+Choose an area, kitchen scope and week. Group by employee, job or kitchen. Use the daily timeline to compare planned shifts with recorded worked intervals. Search names, jobs, labels, pay codes, skills and tags. Each dated shift belongs to the kitchen and local week in which it starts. Overnight shifts can end in the next week.
 
 Use **Add shift** or a day-cell plus button. Choose an employee or leave the shift open, set a job, label and comments, and enter consecutive regular/break/transfer segments. Breaks are unpaid. Transfers require access to the destination kitchen and employee/job eligibility there. Repeat a shift across consecutive days within the same selected week. If any repeated shift is invalid, the whole save rolls back.
 
@@ -44,6 +44,8 @@ Run **Database update** after installing these files. The four new tables are ad
 Quick actions → Add pay code creates an employee entry for a specified number of minutes and supports repetition in the loaded week. The same action appears on an employee’s empty day cell. On a shift, choose **Override with pay code**. Select the full shift, the first half of working minutes, or a start time and amount. Review the proposed segments and optional open cover before applying. Existing breaks are preserved. To avoid double credit, use Edit shift for a shift that already contains a code. A replacement open shift retains the original job, work tags, qualification requirements and transfers. Personal shift notes are excluded from the open position.
 
 Paid codes count towards estimated paid hours and basic wages. Both paid and unpaid codes are excluded from staffed coverage and hours of work. These entries still reserve the employee's time. They do not change timecards, payroll, approved leave or leave banks. Scheduled and contract-day entitlement conversions are unavailable. The editor accepts up to 20 consecutive segments per shift.
+
+Use **Select columns** to show profiles and weekly totals in hours and minutes. **Staffed** counts assigned work. **Coded credit** counts paid non-working time. **Paid** adds these two amounts. **Work incl. open** adds unassigned work to staffed time. For example, an eight-hour shift with four hours of paid absence and four hours of open cover shows four staffed hours, four hours of credit, eight paid hours and eight hours of work including open cover across the team. Profile dates show when eligibility changes during the displayed period.
 
 ### Templates and recurring patterns
 
@@ -75,9 +77,9 @@ Resolve overlapping draft and posted shifts before approving leave or recording 
 
 ### Coverage, warnings and forecasts
 
-Set staffing demand for a time interval and optional job. Coverage uses the minimum number of assigned paid segments across that interval. Open shifts and breaks do not count. The count uses the schedules currently loaded in the workspace, so load the whole relevant area when assessing transfers between kitchens. Cross-area transfer reconciliation is not a complete organisation-wide demand engine.
+Set staffing demand for a time interval and optional job. Coverage uses the minimum number of people assigned to regular work or transfers across that interval. It excludes open shifts, breaks and all pay codes. The count uses the schedules currently loaded in the workspace, so load the whole relevant area when assessing transfers between kitchens. Cross-area transfer reconciliation is not a complete organisation-wide demand engine.
 
-Configure shift-duration, rest and per-kitchen weekly-hour warning thresholds. Overlaps, job eligibility, approved leave and unavailability are blocking checks. Warnings do not certify working-time compliance or account for individual opt-outs, ages or all contractual rules.
+Configure shift-duration, rest and per-kitchen weekly-hour warning thresholds. The first and last working segments define the start and end for duration and rest checks. A pay code alone never triggers a rest warning. Overlaps, job eligibility, approved leave and unavailability are blocking checks. Warnings do not certify working-time compliance or account for individual opt-outs, ages or all contractual rules.
 
 Enter forecast sales, actual sales, forecast/budget hours, wage budgets and opening times manually. Scheduled and worked hours/costs are calculated from the loaded dated shifts and kitchen-tagged timecards. Open timecards count to now. Basic wages use stored hourly rates and exclude payroll premiums, employer costs and unrecorded breaks. This is not an automatic forecasting or payroll engine.
 

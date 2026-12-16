@@ -225,7 +225,7 @@ class RotaWorkspace
             // The employee row lock serialises edits across kitchens and weeks.
             if (
                 $this->rows(
-                    "SELECT id FROM rota_shifts WHERE staff_id=? AND id<>? AND starts_at<? AND ends_at>? LIMIT 1",
+                    "SELECT id FROM rota_shifts WHERE staff_id=? AND id<>? AND starts_at<? AND ends_at>? LIMIT 1 FOR UPDATE",
                     [$staff, $ignore, $end, $start],
                 )
             ) {
@@ -235,7 +235,7 @@ class RotaWorkspace
             }
             if (
                 $this->rows(
-                    "SELECT id FROM rota_availability WHERE staff_id=? AND kind='unavailable' AND starts_at<? AND ends_at>? LIMIT 1",
+                    "SELECT id FROM rota_availability WHERE staff_id=? AND kind='unavailable' AND starts_at<? AND ends_at>? LIMIT 1 FOR UPDATE",
                     [$staff, $end, $start],
                 )
             ) {
@@ -252,7 +252,7 @@ class RotaWorkspace
                 ->format("Y-m-d");
             if (
                 $this->rows(
-                    "SELECT id FROM rota_requests WHERE staff_id=? AND status IN ('approved','cancel_submitted') AND starts_on<=? AND ends_on>=? LIMIT 1",
+                    "SELECT id FROM rota_requests WHERE staff_id=? AND status IN ('approved','cancel_submitted') AND starts_on<=? AND ends_on>=? LIMIT 1 FOR UPDATE",
                     [$staff, $b, $a],
                 )
             ) {
@@ -400,8 +400,14 @@ class RotaWorkspace
         $out = [];
         $totals = [];
         foreach ($shifts as $s) {
+            $span = rota_work_span($s["segments"]);
+            if (!$span) {
+                continue;
+            }
+            [$from, $until] = $span;
+            $minutes = rota_work_minutes($s["segments"]);
             if (
-                rota_minutes($s["starts_at"], $s["ends_at"]) >
+                rota_minutes($from, $until) >
                 (int) $rules["max_shift_minutes"]
             ) {
                 $out[] = [
@@ -411,7 +417,7 @@ class RotaWorkspace
                 ];
             }
             if (
-                rota_work_minutes($s["segments"]) > 360 &&
+                $minutes > 360 &&
                 !array_filter($s["segments"], function ($x) {
                     return $x["type"] === "break";
                 })
@@ -423,35 +429,33 @@ class RotaWorkspace
                         "More than six hours of work without a recorded break.",
                 ];
             }
-            if ($s["staff_id"] && rota_work_minutes($s["segments"]) > 0) {
+            if ($s["staff_id"]) {
                 $sid = (int) $s["staff_id"];
-                $totals[$sid] = ($totals[$sid] ?? 0) + rota_work_minutes($s["segments"]);
+                $totals[$sid] = ($totals[$sid] ?? 0) + $minutes;
                 $near = $this->rows(
-                    "SELECT starts_at,ends_at FROM rota_shifts WHERE staff_id=? AND id<>? AND starts_at<? AND ends_at>?",
+                    "SELECT segments FROM rota_shifts WHERE staff_id=? AND id<>? AND starts_at<? AND ends_at>?",
                     [
                         $sid,
                         $s["id"],
                         gmdate(
                             "Y-m-d H:i:s",
-                            strtotime($s["ends_at"] . " UTC") +
+                            strtotime($until . " UTC") +
                                 (int) $rules["min_rest_minutes"] * 60,
                         ),
                         gmdate(
                             "Y-m-d H:i:s",
-                            strtotime($s["starts_at"] . " UTC") -
+                            strtotime($from . " UTC") -
                                 (int) $rules["min_rest_minutes"] * 60,
                         ),
                     ],
                 );
                 foreach ($near as $n) {
-                    if (
-                        !rota_overlap(
-                            $s["starts_at"],
-                            $s["ends_at"],
-                            $n["starts_at"],
-                            $n["ends_at"],
-                        )
-                    ) {
+                    $other = rota_work_span(json_decode($n["segments"], true, 512, JSON_THROW_ON_ERROR));
+                    if (!$other) {
+                        continue;
+                    }
+                    $gap = max(rota_minutes($other[1], $from), rota_minutes($until, $other[0]));
+                    if ($gap >= 0 && $gap < (int) $rules["min_rest_minutes"]) {
                         $out[] = [
                             "severity" => "warning",
                             "shift_id" => $s["id"],

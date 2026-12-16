@@ -23,7 +23,7 @@ Part of the [MustrHQ](https://mustrhq.app) open-source set, alongside [MustrHQ S
 
 ## What's built
 
-- **Area scheduling** — dated draft/posted weekly and daily schedules, area/kitchen manager permissions, segmented shifts and transfers, templates, bulk actions, time off, availability, coverage, manual forecasts and audit history. Read the [setup guide and scope limits](docs/AREA-SCHEDULING.md) before upgrading. This is an independent implementation and does not claim full UKG parity.
+- **Area scheduling** — dated draft/posted weekly and daily schedules, area/kitchen manager permissions, segmented shifts and transfers, optional break placement, templates, bulk actions, pay codes, skill and certification checks, time off, availability, coverage, hourly sales forecasts and audit history. Run **Database update** after upgrading. Read the [setup guide and scope limits](docs/AREA-SCHEDULING.md) before upgrading. This is an independent implementation and does not claim full UKG parity.
 
 - **Kiosk** (`kiosk/`) — tap name → PIN → clock in/out. Live wall clock and a per-person elapsed timer. A tablet is paired to the kiosk with a **code** (see below). If the code is tied to a brand, that kiosk shows only the staff assigned to that brand and tags their clock-ins with it automatically; a general code shows everyone and asks people who work more than one brand. Failed-PIN lockout.
 - **Home** — a welcome banner with a live clock, then tiles: *Manage timecards* (a **Must fix** count broken down into missed out-punches, unexcused absences and late-ins, plus **Clean timecards**, for today / this week / last week / this month), *On shift now*, *Today* (arrivals, late, no-shows, hours, labour cost so far) and *Quick links*.

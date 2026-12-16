@@ -119,6 +119,9 @@ $parsed = rota_segments([$coded], $tz);
 ok(rota_paid_minutes($parsed) === 0, "browser cannot assert pay-code credit");
 $parsed[0]["paid"] = true;
 ok(rota_paid_minutes($parsed) === 60 && rota_work_minutes($parsed) === 0, "paid absences never supply worked time");
+ok(rota_work_span($parsed) === null, "absence alone has no work or rest boundary");
+$part = rota_segments([$coded, $segment("2026-12-14T11:00","2026-12-14T13:00")], $tz);
+ok(rota_work_span($part) === ["2026-12-14 11:00:00","2026-12-14 13:00:00"], "work begins after a coded absence");
 fails(function () use ($tz, $segment) {
     rota_segments([$segment("2026-12-14T10:00","2026-12-14T11:00","paycode")], $tz);
 }, "missing pay code rejected");
@@ -652,6 +655,24 @@ $replace["batches"][0]["changes"] = [["action"=>"bulk","ids"=>[$record["id"]],"m
 fails(function () use ($app,$replace) {
     $app->mutate($replace);
 }, "unpaired temporary release rejected");
+
+// Rest is measured between working segments, including when a shift starts with a code.
+$restWeek = "2027-02-08";
+$addRestShift = function ($parts) use ($change, $app, $restWeek) {
+    $change($app, ["action"=>"save_shift", "staff_id"=>2, "role_id"=>1, "segments"=>$parts], 1, $restWeek);
+};
+$addRestShift([$segment("2027-02-08T07:00","2027-02-08T09:00")]);
+$credit = $segment("2027-02-08T10:00","2027-02-08T11:00","paycode");
+$credit["code_id"] = $codes["TRAIN"];
+$addRestShift([$credit]);
+ok(!$app->data(1, $restWeek)["violations"], "paid non-work entry does not shorten rest");
+$credit = $segment("2027-02-08T15:00","2027-02-08T20:00","paycode");
+$credit["code_id"] = $codes["TRAIN"];
+$addRestShift([$credit, $segment("2027-02-08T20:00","2027-02-08T21:00")]);
+ok(!$app->data(1, $restWeek)["violations"], "exactly eleven hours between work segments clears the rest warning");
+$addRestShift([$segment("2027-02-09T07:59","2027-02-09T09:00")]);
+$restWarnings = array_column($app->data(1, $restWeek)["violations"], "message");
+ok(count($restWarnings) === 2 && strpos($restWarnings[0], "Rest between") === 0, "one minute short flags both adjacent working shifts");
 
 // Hourly forecasts and clean rollback of invalid breakdowns.
 $forecast = ["action"=>"forecast","day"=>"2026-03-29","forecast_sales"=>23,"hourly_sales"=>array_fill(0,23,"1.00")];

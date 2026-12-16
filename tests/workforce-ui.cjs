@@ -103,7 +103,7 @@ w.Date=class extends Date {
     constructor(...args){super(...(args.length?args:["2026-12-16T11:00:00Z"]));}
 };
 base.shifts.push({...structuredClone(base.shifts[0]),id:2,staff_id:null,staff_name:null});
-let refuseSave=false;
+let refuseSave=false, fixtureRole="area_manager";
 w.fetch = async (url, opt) => {
     const p =
         opt.method === "POST"
@@ -117,7 +117,7 @@ w.fetch = async (url, opt) => {
     const payload =
         p.action === "bootstrap"
             ? {
-                  role: "area_manager",
+                  role: fixtureRole,
                   kitchens: [kitchen],
                   roles: [{ id: 1, name: "Cook" }],
                   timezone: "Europe/London",
@@ -292,6 +292,14 @@ const click = (selector, scope = w.document) => {
     await submitForm();
     assert.equal(scheduled()[9].textContent,"0");
     assert.equal(scheduled()[14].textContent,"1");
+    command("columns");
+    for(const key of ["staffed","credit","paid","profiles"])click('[name="column"][value="'+key+'"]');
+    await submitForm();
+    const row=w.document.querySelector('[data-shift-key="1:1"]').closest("tr");
+    const cells=[...row.querySelectorAll("td.wf-data-column")].map(x=>x.textContent);
+    assert.deepEqual(cells.slice(0,3),["04:00","04:00","08:00"]);
+    assert.match(cells[3],/Kitchen lead/);
+    assert.match($("wfStats").textContent,/04:00Paid 08:00/);
     command("undo");
     choose("wfMode","week");
     context();
@@ -437,9 +445,59 @@ const click = (selector, scope = w.document) => {
         command("close");
         click('[data-tab="schedule"]');
     }
+    fixtureRole="owner";
+    const owner = new JSDOM(html,{url:"http://localhost/admin/workforce.php",runScripts:"outside-only",pretendToBeVisual:true}).window;
+    try {
+        owner.HTMLDialogElement.prototype.showModal=w.HTMLDialogElement.prototype.showModal;
+        owner.HTMLDialogElement.prototype.close=w.HTMLDialogElement.prototype.close;
+        owner.Date=w.Date;
+        owner.fetch=w.fetch;
+        owner.addEventListener("error",e=>errors.push(e.error));
+        owner.eval(fs.readFileSync(__dirname+"/../assets/workforce.js","utf8"));
+        await wait();
+        const setup=action=>{
+            click('[data-command="catalogue"]',owner.document);
+            const form=owner.document.getElementById("wfForm");
+            const select=(el,value)=>{
+                el.value=value;
+                el.dispatchEvent(new owner.Event("change",{bubbles:true}));
+            };
+            select(form.elements.action,action);
+            return {form,select};
+        };
+        const {form,select}=setup("set_staff_profile");
+        select(form.elements.staff_id,"1");
+        select(form.elements.profile_id,"20");
+        assert.equal(form.elements.revision.value,"1");
+        assert.equal(form.elements.valid_until.value,"2026-12-14");
+        form.elements.valid_until.value="2027-12-14";
+        form.requestSubmit();
+        await wait();
+        assert.equal(posts().at(-1).action,"set_staff_profile");
+        assert.equal(posts().at(-1).valid_until,"2027-12-14");
+        assert.equal(posts().at(-1).name,undefined);
+        const entry=setup("add_profile").form;
+        entry.querySelector('[data-setup="add_profile"] input').value="First aid";
+        entry.requestSubmit();
+        await wait();
+        assert.equal(posts().at(-1).action,"add_profile");
+        assert.equal(posts().at(-1).name,"First aid");
+        assert.equal(posts().at(-1).short_name,undefined);
+        const code=setup("add_pay_code").form;
+        code.elements.short_name.value="STUDY";
+        code.querySelector('[data-setup="add_pay_code"] [name="name"]').value="Study leave";
+        code.elements.paid.value="1";
+        code.requestSubmit();
+        await wait();
+        assert.equal(posts().at(-1).action,"add_pay_code");
+        assert.equal(posts().at(-1).name,"Study leave");
+        assert.equal(posts().at(-1).paid,"1");
+    } finally {
+        owner.close();
+    }
     assert.equal(errors.length, 0, String(errors));
     console.log(
-        "PASS DOM workflows: catalogue, automatic breaks, pay-code preview and cover, qualification expiry, sales forecasts, area, tabs, stacked bars, grouped paste, metrics, date-scoped cell actions, multi-edit review, availability repeats, clock changes, shift cancellation, breaks, undo/redo, failed draft retention and reviewed posting",
+        "PASS DOM workflows: owner and manager catalogue, paid and staffed columns, automatic breaks, pay-code preview and cover, qualification expiry, sales forecasts, area, tabs, stacked bars, grouped paste, metrics, date-scoped cell actions, multi-edit review, availability repeats, clock changes, shift cancellation, breaks, undo/redo, failed draft retention and reviewed posting",
     );
 })()
     .catch((e) => {

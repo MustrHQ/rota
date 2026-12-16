@@ -97,6 +97,19 @@ function rota_work_minutes(array $segments): int
     return $minutes;
 }
 
+// Segments are ordered and contiguous. Only actual work sets the rest boundaries.
+function rota_work_span(array $segments): ?array
+{
+    $from = $until = null;
+    foreach ($segments as $s) {
+        if (in_array($s["type"], ["regular", "transfer"], true)) {
+            $from = $from ?? $s["start"];
+            $until = $s["end"];
+        }
+    }
+    return $from === null ? null : [$from, $until];
+}
+
 function rota_segments(array $input, DateTimeZone $tz): array
 {
     if (!$input || count($input) > 20) {
