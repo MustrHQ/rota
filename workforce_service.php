@@ -919,60 +919,37 @@ class RotaWorkspace
                 $this->audit($brand, "request_" . $next, (int) $r["id"], $r, [
                     "status" => $next,
                 ]);
+            } elseif ($action === "availability_series") {
+                $intervals = $p["intervals"] ?? null;
+                if (!is_array($intervals) || !$intervals || count($intervals) > 70) {
+                    throw new InvalidArgumentException("Choose 1 to 70 availability intervals.");
+                }
+                $windows = [];
+                foreach ($intervals as $entry) {
+                    if (!is_array($entry)) {
+                        throw new InvalidArgumentException("Check each availability segment.");
+                    }
+                    $from = (string) ($entry["start_local"] ?? "");
+                    $to = (string) ($entry["end_local"] ?? "");
+                    $day = substr($from, 0, 10);
+                    $next = (new DateTimeImmutable(rota_date($day), new DateTimeZone("UTC")))
+                        ->modify("+1 day")->format("Y-m-d");
+                    if (rota_week($day) !== $week || substr($to, 0, 10) > $next ||
+                        (substr($to, 0, 10) === $next && substr($to, 11) > substr($from, 11))) {
+                        throw new InvalidArgumentException("Each segment must start in the selected week and fit within one local day.");
+                    }
+                    $a = rota_instant($from, $this->tz, (string) ($entry["start_offset"] ?? ""));
+                    $b = rota_instant($to, $this->tz, (string) ($entry["end_offset"] ?? ""));
+                    foreach ($windows as $window) {
+                        if (rota_overlap($a, $b, $window[0], $window[1])) {
+                            throw new InvalidArgumentException("Availability segments in this entry overlap.");
+                        }
+                    }
+                    $windows[] = [$a, $b];
+                    $this->recordAvailability($brand, (int) ($p["staff_id"] ?? 0), $entry);
+                }
             } elseif ($action === "availability") {
-                $sid = (int) ($p["staff_id"] ?? 0);
-                $this->staff($sid, $brand, true);
-                $a = rota_instant(
-                    (string) ($p["start_local"] ?? ""),
-                    $this->tz,
-                    (string) ($p["start_offset"] ?? ""),
-                );
-                $b = rota_instant(
-                    (string) ($p["end_local"] ?? ""),
-                    $this->tz,
-                    (string) ($p["end_offset"] ?? ""),
-                );
-                $kind = (string) ($p["kind"] ?? "");
-                if (
-                    $b <= $a ||
-                    !in_array(
-                        $kind,
-                        [
-                            "available",
-                            "unavailable",
-                            "preferred_available",
-                            "preferred_unavailable",
-                        ],
-                        true,
-                    )
-                ) {
-                    throw new InvalidArgumentException(
-                        "Choose a valid availability range and type.",
-                    );
-                }
-                if (
-                    $kind === "unavailable" &&
-                    ($this->rows(
-                        "SELECT id FROM rota_shifts WHERE staff_id=? AND starts_at<? AND ends_at>? LIMIT 1",
-                        [$sid, $b, $a],
-                    ) ||
-                        $this->postedConflict($sid, $a, $b))
-                ) {
-                    throw new InvalidArgumentException(
-                        "Resolve overlapping draft and posted shifts before recording unavailability.",
-                    );
-                }
-                $this->run(
-                    "INSERT INTO rota_availability (brand_id,staff_id,starts_at,ends_at,kind) VALUES (?,?,?,?,?)",
-                    [$brand, $sid, $a, $b, $kind],
-                );
-                $this->audit(
-                    $brand,
-                    "availability",
-                    (int) $this->pdo->lastInsertId(),
-                    null,
-                    [$sid, $a, $b, $kind],
-                );
+                $this->recordAvailability($brand, (int) ($p["staff_id"] ?? 0), $p);
             } elseif (
                 $action === "remove_availability" ||
                 $action === "remove_demand"
@@ -1225,6 +1202,61 @@ class RotaWorkspace
             }
             throw $e;
         }
+    }
+    private function recordAvailability(int $brand, int $sid, array $p): void
+    {
+        $this->staff($sid, $brand, true);
+        $a = rota_instant(
+            (string) ($p["start_local"] ?? ""),
+            $this->tz,
+            (string) ($p["start_offset"] ?? ""),
+        );
+        $b = rota_instant(
+            (string) ($p["end_local"] ?? ""),
+            $this->tz,
+            (string) ($p["end_offset"] ?? ""),
+        );
+        $kind = (string) ($p["kind"] ?? "");
+        if (
+            $b <= $a ||
+            !in_array(
+                $kind,
+                [
+                    "available",
+                    "unavailable",
+                    "preferred_available",
+                    "preferred_unavailable",
+                ],
+                true,
+            )
+        ) {
+            throw new InvalidArgumentException(
+                "Choose a valid availability range and type.",
+            );
+        }
+        if (
+            $kind === "unavailable" &&
+            ($this->rows(
+                "SELECT id FROM rota_shifts WHERE staff_id=? AND starts_at<? AND ends_at>? LIMIT 1",
+                [$sid, $b, $a],
+            ) ||
+                $this->postedConflict($sid, $a, $b))
+        ) {
+            throw new InvalidArgumentException(
+                "Resolve overlapping draft and posted shifts before recording unavailability.",
+            );
+        }
+        $this->run(
+            "INSERT INTO rota_availability (brand_id,staff_id,starts_at,ends_at,kind) VALUES (?,?,?,?,?)",
+            [$brand, $sid, $a, $b, $kind],
+        );
+        $this->audit(
+            $brand,
+            "availability",
+            (int) $this->pdo->lastInsertId(),
+            null,
+            [$sid, $a, $b, $kind],
+        );
     }
     private function editable(array $r): array
     {

@@ -170,6 +170,7 @@
             return;
         }
         $("wfWeek").value = monday(wk);
+        const scope={area:$("wfArea").value,kitchen:$("wfKitchen").value,week:$("wfWeek").value};
         const kitchens = activeKitchens().filter(
             (k) =>
                 !$("wfKitchen").value || String(k.id) === $("wfKitchen").value,
@@ -182,9 +183,10 @@
                 })),
             );
             if (ticket !== state.loading) return;
+            $("wfWeek").value=scope.week;
             state.datasets = data;
             state.originals = clone(data); state.history=[]; state.redo=[];
-            state.loadedScope={area:$("wfArea").value,kitchen:$("wfKitchen").value,week:$("wfWeek").value};
+            state.loadedScope=scope;
             $("contextTitle").textContent =
                 $("wfArea").selectedOptions[0]?.textContent || "Scheduling";
             $("scopeDescription").textContent =
@@ -261,6 +263,8 @@
             `<div class="wf-stat"><span>Scheduled hours</span><b>${hours(mins)}</b><small>${esc(state.snapshot === "posted" ? "Posted snapshot" : "Draft working schedule")}</small></div><div class="wf-stat"><span>Open shifts</span><b>${shifts.filter((s) => !s.staff_id).length}</b><small>Waiting for an assignment</small></div><div class="wf-stat"><span>Estimated basic wages</span><b>${money(cost)}</b><small>Excludes premiums and employer costs</small></div><div class="wf-stat"><span>Warnings</span><b>${state.datasets.reduce((n, d) => n + d.violations.length, 0)}</b><small>Draft rule checks</small></div>`;
     }
     function render() {
+        const scroller=$("wfContent").querySelector(".wf-grid-wrap");
+        const scroll=scroller?{x:scroller.scrollLeft,y:scroller.scrollTop}:null;
         statHTML();
         $("wfTabs")
             .querySelectorAll("button")
@@ -283,10 +287,14 @@
             audit: renderAudit,
         };
         $("wfContent").innerHTML = views[state.tab]();
+        if(scroll) {
+            const next=$("wfContent").querySelector(".wf-grid-wrap");
+            if(next){next.scrollLeft=scroll.x;next.scrollTop=scroll.y;}
+        }
         updateSavedState();
         root.querySelectorAll("#wfFilters input,#wfFilters select,#wfFilters button").forEach(el=>el.disabled=state.busy);
         if(state.snapshot==="posted") {
-            const blocked=["add","bulk","editSelected","deleteSelected","copySelected","pattern","undo","redo"];
+            const blocked=["add","multi","bulk","editSelected","deleteSelected","copySelected","pattern","undo","redo"];
             $("wfContent").querySelectorAll("[data-command]").forEach(b=>{if(blocked.includes(b.dataset.command)) b.disabled=true;});
         }
         if(state.busy) $("wfContent").querySelectorAll("button,select,input,summary").forEach(el=>{if(el.tagName!=="SUMMARY")el.disabled=true;});
@@ -346,7 +354,7 @@
         ${menu("Quick actions", "bolt", menuAction("add","Add shift")+menuAction("bulk","Assign / unassign / swap")+menuAction("copySelected","Copy selected shift")+menuAction("editSelected","Edit label, job or comments")+menuAction("deleteSelected","Delete selected shifts")+menuAction("request","Record time off")+menuAction("availability","Record availability"))}
         ${tool("display","Show/Hide","eye")}${tool("toggleLayout",state.layout === "gantt" ? "Table view" : "Gantt view",state.layout === "gantt" ? "table" : "gantt")}
         ${menu("Zoom","zoom", [ ["compact","Compact"],["normal","Normal"],["large","Large"]].map(([v,l])=>`<button type="button" data-command="zoom" data-value="${v}" aria-pressed="${state.zoom===v}">${l}</button>`).join(""))}
-        ${menu("Tools","tools",menuAction("publish","Review &amp; post")+menuAction("posting","Manage schedule posting")+menuAction("bulk","Multi-edit")+menuAction("pattern","Import weekly pattern")+menuAction("templates","Shift templates")+menuAction("hours","Hours of operation"))}
+        ${menu("Tools","tools",menuAction("publish","Review &amp; post")+menuAction("posting","Manage schedule posting")+menuAction("multi","Multi-edit")+menuAction("pattern","Import weekly pattern")+menuAction("templates","Shift templates")+menuAction("hours","Hours of operation"))}
         ${tool("undo","Undo","undo",state.history.length ? "" : "disabled")}${tool("redo","Redo","redo",state.redo.length ? "" : "disabled")}
         </div><div class="wf-toolgroup wf-tools-end">${menu("Share","share",menuAction("csv","Export schedule CSV")+menuAction("print","Print / PDF"))}${tool("refresh","Refresh","refresh")}${tool("saveDraft",`Save${dirtyCount() ? " ("+dirtyCount()+")" : ""}`,"save",!dirtyCount() || state.snapshot === "posted" ? "disabled" : "")}</div></div>
         <div class="wf-grid-toolbar"><label class="wf-search">Search<input id="wfSearch" aria-label="Search schedule" placeholder="Search employee, job or label" value="${esc(state.search)}"></label><button type="button" class="wf-text-button" data-command="columns">${icon("columns")} Columns</button><button type="button" class="wf-text-button" data-command="bulk">Selected actions (${state.selected.size})</button><span class="wf-period-label">${esc(labelDay($("wfWeek").value))} – ${esc(labelDay(addDays($("wfWeek").value,6)))}</span>${tool("add","Add shift","plus")}</div>`;
@@ -703,7 +711,8 @@
                 b.removeAttribute("data-saving");
             }
         };
-        $("wfDialog").showModal();
+        if(!$("wfDialog").open)$("wfDialog").showModal();
+        $("wfDialog").scrollTop=0;
     }
     function pickKitchen(title, callback) {
         if (state.datasets.length === 1)
@@ -866,17 +875,130 @@
         $("wfForm").elements.template_name.addEventListener("input",updateTimeline);
         updateTimeline();
     }
-    function basicForm(kind, brand) {
+    function multiEdit(brand) {
+        const d=dataset(brand),week=d.week,last=addDays(week,6);
+        const scope=`<p>${esc(kitchen(brand).name)} · ${week} – ${last} · All draft shifts in this kitchen, independent of grid search.</p>`;
+        const title="Multi-edit";
+        const step=(subtitle,html,button,callback)=>{
+            dialog(`${title} · ${subtitle}`,scope+html,callback);
+            $("wfForm").querySelector("[type=submit]").textContent=button;
+        };
+        const describe=s=>`${esc(s.staff_name||"Open shift")} · ${esc(local(s.starts_at).replace("T"," "))}–${esc(time(s.ends_at))}${local(s.ends_at).slice(0,10)!==local(s.starts_at).slice(0,10)?" +1":""} · ${esc(s.job||"No job")} ${esc(s.label||"")}`;
+        step("Find shifts",`<label>Shift type<select name="kind"><option value="">All shifts</option><option value="assigned">Assigned</option><option value="open">Open</option><option value="transfer">Includes transfer</option><option value="break">Includes break</option></select></label>
+            <div class="wf-form-grid"><label>From date<input type="date" required name="from" value="${week}" min="${week}" max="${last}"></label><label>Through date<input type="date" required name="to" value="${last}" min="${week}" max="${last}"></label><label>Start time<input name="start" type="time"></label><label>End time<input name="end" type="time"></label></div>
+            <label>Time within shift span<input name="within" type="time"></label>
+            <label>Job<select name="job"><option value="">All jobs</option>${state.boot.roles.map(r=>`<option value="${r.id}">${esc(r.name)}</option>`).join("")}</select></label>
+            <label>Employee, label or comment contains<input name="q" maxlength="120"></label>`, "Next", f=>{
+            const p=Object.fromEntries(f);
+            if(p.from>p.to)throw new Error("The date range is reversed.");
+            const list=d.shifts.filter(s=>{
+                const a=local(s.starts_at),z=local(s.ends_at),day=a.slice(0,10);
+                if(day<p.from||day>p.to||p.job&&Number(p.job)!==Number(s.role_id))return false;
+                if(p.start&&a.slice(11)!==p.start||p.end&&z.slice(11)!==p.end)return false;
+                if(p.within&&![day,addDays(day,1)].some(date=>a<=date+"T"+p.within&&date+"T"+p.within<z))return false;
+                if(p.kind==="assigned"&&!s.staff_id||p.kind==="open"&&s.staff_id)return false;
+                if(["break","transfer"].includes(p.kind)&&!s.segments.some(g=>g.type===p.kind))return false;
+                return `${s.staff_name||""} ${s.label||""} ${s.comments||""}`.toLowerCase().includes(p.q.trim().toLowerCase());
+            }).sort((a,b)=>a.starts_at.localeCompare(b.starts_at));
+            if(!list.length)throw new Error("No shifts match these filters. Adjust the filters and try again.");
+            step("Select shifts",`<label><input type="checkbox" id="wfAllMatches" ${list.length>100?"disabled":""}> Select all ${list.length} matches</label><p id="wfMatchCount" aria-live="polite">0 selected · maximum 100</p><div class="wf-results">${list.map(s=>`<label><input type="checkbox" name="match" value="${s.id}">${describe(s)}</label>`).join("")}</div>`, "Next", selection=>{
+                const ids=new Set(selection.getAll("match").map(Number)),selected=list.filter(s=>ids.has(Number(s.id)));
+                if(!selected.length||selected.length>100)throw new Error("Select between 1 and 100 shifts.");
+                chooseChanges(selected);
+            });
+            $("wfForm").addEventListener("change",e=>{
+                const checks=[...$("wfForm").querySelectorAll("[name=match]")];
+                if(e.target.id==="wfAllMatches")checks.forEach(c=>c.checked=e.target.checked);
+                const n=checks.filter(c=>c.checked).length;
+                $("wfMatchCount").textContent=`${n} selected · maximum 100`;
+                $("wfAllMatches").checked=n===list.length;
+                $("wfAllMatches").indeterminate=n>0&&n<list.length;
+            });
+        });
+        function chooseChanges(selected) {
+            step("Choose changes",`<p>${selected.length} selected. Times use ${esc(state.boot.timezone)}. Moving shifts keeps local times and all segments.</p>
+                <label>Move by days<input name="days" type="number" min="-6" max="6" value="0" required></label>
+                <div class="wf-form-grid"><label>New start time<input name="start" type="time"></label><label>New end time<input name="end" type="time"></label></div>
+                <label><input type="checkbox" name="rename"> Replace shift label<input name="label" maxlength="80"></label>
+                <label>Append comment<textarea name="note" maxlength="2000"></textarea></label>
+                <label>New job<select name="job"><option value="">Keep current jobs</option>${state.boot.roles.map(r=>`<option value="${r.id}">${esc(r.name)}</option>`).join("")}</select></label>`, "Review", f=>{
+                const changes=selected.map(s=>{
+                    const p=shiftPayload(s),delta=Number(f.get("days"));
+                    p.id=s.id;
+                    if(delta)for(const g of p.segments) {
+                        for(const part of ["start","end"]) {
+                            const key=part+"_local";
+                            g[key]=addDays(g[key].slice(0,10),delta)+g[key].slice(10);
+                            g[part+"_offset"]="";
+                        }
+                    }
+                    const a=p.segments[0],z=p.segments.at(-1);
+                    if(f.get("start")){a.start_local=a.start_local.slice(0,11)+f.get("start");a.start_offset="";}
+                    if(f.get("end")){z.end_local=z.end_local.slice(0,11)+f.get("end");z.end_offset="";}
+                    if(f.has("rename"))p.label=f.get("label");
+                    if(f.get("job"))p.role_id=Number(f.get("job"));
+                    if(f.get("note").trim())p.comments=[p.comments,f.get("note").trim()].filter(Boolean).join("\n");
+                    const after=previewShift(brand,p,s.id);
+                    return {before:s,after,p};
+                }).filter(c=>signature(c.before)!==signature(c.after));
+                if(!changes.length)throw new Error("Choose a change that affects a selected shift.");
+                step("Review",`<p>Review ${changes.length} changed shifts. Apply stages the changes until Save.</p><div class="wf-results">${changes.map(c=>`<div><small>Before</small>${describe(c.before)}<small>After</small>${describe(c.after)}${c.before.comments!==c.after.comments?`<small>Updated comment</small>${esc(c.after.comments)}`:""}</div>`).join("")}</div>`,"Apply to draft",()=>stageChange(()=>changes.forEach(c=>stageShift(brand,c.p))));
+            });
+        }
+    }
+    function forCell(title,cell,fn) {
+        const options=state.datasets.filter(d=>(!cell.brand||cell.brand===d.brand_id)&&(!cell.staff||d.staff.some(s=>Number(s.id)===cell.staff)));
+        if(!options.length)throw new Error("This employee has no active assignment in the loaded kitchens.");
+        if(options.length===1)return fn(options[0].brand_id);
+        dialog(title,`<label>Kitchen<select name="kitchen">${options.map(d=>`<option value="${d.brand_id}">${esc(kitchen(d.brand_id).name)}</option>`).join("")}</select></label>`,f=>{$("wfDialog").close();fn(Number(f.get("kitchen")));});
+        $("wfForm").querySelector("[type=submit]").textContent="Next";
+    }
+    function availabilityEditor(brand,cell={}) {
+        const d=dataset(brand),day=cell.date||(state.mode==="day"&&state.day)||d.week;
+        const interval=(start="09:00",end="17:00")=>`<fieldset class="wf-availability-entry">
+            <label>Preference<select name="kind"><option value="unavailable">Unavailable</option><option value="available">Available</option><option value="preferred_available">Preferred available</option><option value="preferred_unavailable">Preferred unavailable</option></select></label>
+            <div class="wf-form-grid"><label>Start<input name="start" type="time" required value="${start}">${offsetSelect("start_offset")}</label><label>End<input name="end" type="time" required value="${end}">${offsetSelect("end_offset")}</label></div>
+            <button type="button" data-command="removeInterval" class="btn ghost small">Remove segment</button></fieldset>`;
+        dialog("Availability · "+kitchen(brand).name,`<label>Employee${staffSelect(d,cell.staff||0,"Choose an employee")}</label>
+            <div class="wf-form-grid"><label>From date<input name="first" type="date" required value="${day}" min="${d.week}" max="${addDays(d.week,6)}"></label><label>Repeat daily through<input name="last" type="date" required value="${day}" min="${d.week}" max="${addDays(d.week,6)}"></label></div>
+            <p>End times earlier than or equal to the start carry into the next day. Use equal times for a full day. Saving adds these intervals to existing records.</p>
+            <div id="wfIntervals">${interval()}</div><button type="button" class="btn small ghost" id="wfNewInterval">Add availability segment</button>
+            <p id="wfIntervalCount" aria-live="polite"></p>`,(f,form)=>{
+            if(!Number(f.get("staff_id")))throw new Error("Choose an employee.");
+            const entries=[...form.querySelectorAll(".wf-availability-entry")].map(row=>Object.fromEntries([...row.querySelectorAll("input,select")].map(el=>[el.name,el.value])));
+            const first=f.get("first"),last=f.get("last");
+            if(first>last||first<d.week||last>addDays(d.week,6))throw new Error("Choose an ordered date range inside the selected week.");
+            const intervals=[];
+            for(let date=first;date<=last;date=addDays(date,1))for(const g of entries) {
+                const next=g.end<=g.start?addDays(date,1):date;
+                intervals.push({kind:g.kind,start_local:date+"T"+g.start,end_local:next+"T"+g.end,start_offset:date===first?g.start_offset:"",end_offset:date===first?g.end_offset:""});
+            }
+            return mutate(brand,{action:"availability_series",staff_id:Number(f.get("staff_id")),intervals});
+        });
+        const refresh=()=>{
+            const form=$("wfForm"),rows=[...form.querySelectorAll(".wf-availability-entry")];
+            const count=1+(Date.parse(form.elements.last.value)-Date.parse(form.elements.first.value))/86400000;
+            for(const row of rows)row.querySelector("button").disabled=rows.length===1;
+            $("wfNewInterval").disabled=rows.length>=10;
+            $("wfIntervalCount").textContent=count>0?`${count*rows.length} availability intervals · ${count} days`:"Check the date range.";
+        };
+        $("wfNewInterval").onclick=()=>{$("wfIntervals").insertAdjacentHTML("beforeend",interval("",""));refresh();};
+        $("wfIntervals").onclick=e=>{
+            if(e.target.dataset.command==="removeInterval"&&$("wfIntervals").children.length>1){e.target.closest("fieldset").remove();refresh();}
+        };
+        $("wfForm").addEventListener("change",refresh);
+        $("wfForm").querySelector("[type=submit]").textContent="Save availability";
+        refresh();
+    }
+    function basicForm(kind, brand, cell={}) {
+        if(kind==="availability")return availabilityEditor(brand,cell);
         const d = dataset(brand);
+        const date=cell.date||(state.mode==="day"&&state.day)||d.week;
         let body = "";
         if (kind === "request")
-            body = `<label>Employee${staffSelect(d, 0, "Choose an employee")}</label><div class="wf-form-grid"><label>First day<input type="date" name="starts_on" value="${d.week}" required></label><label>Last day<input type="date" name="ends_on" value="${d.week}" required></label></div><label>Time-off code<input name="paycode" maxlength="60" placeholder="Annual leave" required></label><label>Note<textarea name="reason" maxlength="500"></textarea></label>`;
-        if (kind === "availability" || kind === "demand")
-            body =
-                (kind === "availability"
-                    ? `<label>Employee${staffSelect(d, 0, "Choose an employee")}</label><label>Preference<select name="kind"><option value="unavailable">Unavailable</option><option value="available">Available</option><option value="preferred_available">Preferred available</option><option value="preferred_unavailable">Preferred unavailable</option></select></label>`
-                    : `<label>Job${roleSelect()}</label><label>Required people<input type="number" name="required_people" min="1" max="1000" required></label>`) +
-                `<div class="wf-form-grid"><label>From<input type="datetime-local" name="start_local" value="${d.week}T09:00" required>${offsetSelect("start_offset")}</label><label>To<input type="datetime-local" name="end_local" value="${d.week}T17:00" required>${offsetSelect("end_offset")}</label></div>`;
+            body = `<label>Employee${staffSelect(d, cell.staff||0, "Choose an employee")}</label><div class="wf-form-grid"><label>First day<input type="date" name="starts_on" value="${date}" required></label><label>Last day<input type="date" name="ends_on" value="${date}" required></label></div><label>Time-off code<input name="paycode" maxlength="60" placeholder="Annual leave" required></label><label>Note<textarea name="reason" maxlength="500"></textarea></label>`;
+        if (kind === "demand")
+            body = `<label>Job${roleSelect()}</label><label>Required people<input type="number" name="required_people" min="1" max="1000" required></label><div class="wf-form-grid"><label>From<input type="datetime-local" name="start_local" value="${date}T09:00" required>${offsetSelect("start_offset")}</label><label>To<input type="datetime-local" name="end_local" value="${date}T17:00" required>${offsetSelect("end_offset")}</label></div>`;
         if (kind === "rules")
             body = `<p class="hint">These are operational warning thresholds, not a legal compliance certification. Overlaps, ineligible jobs, unavailability and approved leave are blocking checks.</p>${[
                 ["max_shift_minutes", "Maximum shift minutes", 60, 1440],
@@ -969,6 +1091,7 @@
                     ...Object.fromEntries(f),
                 }),
         );
+        $("wfForm").querySelector("[type=submit]").textContent="Apply to draft";
     }
     function publish(brand) {
         const d = dataset(brand);
@@ -981,6 +1104,7 @@
                     confirmed: f.get("confirmed"),
                 }),
         );
+        $("wfForm").querySelector("[type=submit]").textContent="Post schedule";
     }
     function csv() {
         const rows = [
@@ -1029,13 +1153,13 @@
     }
     root.addEventListener("click", async (e) => {
         const b = e.target.closest("[data-command]");
-        if (!b || state.busy || state.loadingData) return;
+        if(!b || state.busy || state.loadingData) return;
         const cmd = b.dataset.command,
             brand = Number(b.dataset.brand),
             id = Number(b.dataset.id);
         try {
             root.querySelector(".wf-context-menu")?.remove();
-            if(state.snapshot==="posted"&&["add","bulk","editSelected","deleteSelected","copySelected","pattern","pasteCell","cellAdd","undo","redo"].includes(cmd))throw new Error("Switch to the draft schedule first.");
+            if(state.snapshot==="posted"&&["add","multi","bulk","editSelected","deleteSelected","copySelected","pattern","pasteCell","cellAdd","undo","redo"].includes(cmd))throw new Error("Switch to the draft schedule first.");
             if (plannerCommand(cmd,b)) return;
             if (["publish","pattern","request","availability","demand","rules","forecast","transition","remove_availability","remove_demand"].includes(cmd)) requireSaved();
             if (cmd === "close") $("wfDialog").close();
@@ -1143,6 +1267,7 @@
         }
     });
     root.addEventListener("change", (e) => {
+        if(state.busy||state.loadingData)return;
         if(e.target.id==="wfSelectAll"||e.target.matches("[data-row-select]")) {
             const keys=e.target.id==="wfSelectAll" ? scheduleGroups(allShifts()).flatMap(visibleShifts).map(s=>s.brand_id+":"+s.id) : e.target.dataset.rowSelect.split(",").filter(Boolean);
             for(const key of keys)if(e.target.checked)state.selected.add(key);else state.selected.delete(key);
@@ -1155,6 +1280,7 @@
             e.target.closest(".wf-shift")?.classList.toggle("is-selected",e.target.checked);
         }
         if (e.target.id === "wfGroup") {
+            state.focusCell=null;
             state.group = e.target.value;
             render();
         }
@@ -1200,6 +1326,10 @@
         load();
     };
     $("wfKitchen").onchange = load;
+    $("wfWeek").onchange = () => {
+        if ($("wfWeek").value && monday($("wfWeek").value)!==state.loadedScope?.week)load();
+        else if(state.loadedScope)$("wfWeek").value=state.loadedScope.week;
+    };
     $("previousWeek").onclick = () => {
         $("wfWeek").value = addDays($("wfWeek").value, -7);
         state.day = null;
@@ -1357,6 +1487,7 @@
     function postingDialog(brand) {
         const d=dataset(brand);
         dialog("Manage schedule posting · "+kitchen(brand).name,`<p>Draft v${d.version}. ${d.published_version===null?"No schedule is posted.":"Posted v"+d.published_version+"."}</p><label>Action<select name="posting_action"><option value="publish">Post reviewed draft</option>${d.published_version!==null?'<option value="unpublish">Withdraw posted schedule</option>':""}</select></label><p>Withdrawing hides the posted snapshot. Its history and the draft are retained. Posting does not send external notifications.</p><label><input type="checkbox" name="confirmed" value="1" required> I have reviewed this change.</label><h3>Posting history</h3>${(d.publications||[]).map(p=>`<p>Version ${p.version} · ${esc(local(p.posted_at).replace("T"," "))}</p>`).join("")||"<p>No previous publications.</p>"}`,(f)=>mutate(brand,{action:f.get("posting_action"),confirmed:f.get("confirmed")}));
+        $("wfForm").querySelector("[type=submit]").textContent="Confirm posting change";
     }
     function templatesDialog(brand) {
         const d=dataset(brand);
@@ -1408,11 +1539,17 @@
         else if(cmd==="redo"){if(state.redo.length){state.history.push(snapshot());restoreSnapshot(state.redo.pop());render();}}
         else if(cmd==="focusDay"){state.day=b.dataset.date;state.mode="day";render();}
         else if(cmd==="previousDay"||cmd==="nextDay"){const day=addDays(state.day,cmd==="previousDay"?-1:1);if(monday(day)===$("wfWeek").value){state.day=day;render();}}
-        else if(cmd==="cellAdd"){if(brand)shiftEditor(brand,0,b.dataset.date,Number(b.dataset.staff),Number(b.dataset.job));else pickKitchen("Choose kitchen",k=>shiftEditor(k,0,b.dataset.date,Number(b.dataset.staff)));}
+        else if(cmd==="cellAdd"){if(brand)shiftEditor(brand,0,b.dataset.date,Number(b.dataset.staff),Number(b.dataset.job));else forCell("Choose kitchen",{staff:Number(b.dataset.staff)},k=>shiftEditor(k,0,b.dataset.date,Number(b.dataset.staff)));}
         else if(cmd==="copySelected")copySelected(b.dataset.key||"");
         else if(cmd==="pasteCell")placeShift(state.clipboard,state.focusCell,true);
+        else if(cmd==="multi")pickKitchen("Choose kitchen for multi-edit",multiEdit);
+        else if(cmd==="cellRequest"||cmd==="cellAvailability") {
+            requireSaved();
+            const cell={...state.focusCell};
+            forCell("Choose kitchen",cell,k=>basicForm(cmd==="cellRequest"?"request":"availability",k,cell));
+        }
         else if(cmd==="editSelected")editSelected();
-        else if(cmd==="deleteSelected"){bulk();const form=$("wfForm");if(form)form.elements.mode.value="delete";}
+        else if(cmd==="deleteSelected"){bulk();const form=$("wfForm");if($("wfDialog").open&&form?.elements.mode)form.elements.mode.value="delete";}
         else if(cmd==="posting"){requireSaved();pickKitchen("Manage posting",postingDialog);}
         else if(cmd==="templates"){requireSaved();pickKitchen("Shift templates",templatesDialog);}
         else if(cmd==="deleteTemplate"){requireSaved();dialog("Remove template","<p>Remove this template? Its definition remains in the audit history.</p>",()=>mutate(brand,{action:"remove_template",id}));}
@@ -1425,13 +1562,19 @@
     function installPlannerEvents() {
         root.addEventListener("focusin",e=>{const cell=e.target.closest("[data-cell-date]");if(cell)state.focusCell=cellData(cell);});
         root.addEventListener("dragstart",e=>{const el=e.target.closest("[data-shift-key]");if(!el||state.snapshot!=="draft"||state.busy)return;e.dataTransfer.setData("text/plain",el.dataset.shiftKey);e.dataTransfer.effectAllowed="copyMove";const s=findShift(el.dataset.shiftKey);state.drag=s?{brand:s.brand_id,shift:clone(s)}:null;});
-        root.addEventListener("dragover",e=>{if(!state.drag)return;const cell=e.target.closest("[data-cell-date]");if(cell){e.preventDefault();e.dataTransfer.dropEffect=e.altKey?"copy":"move";cell.classList.add("wf-drop-target");}});
+        root.addEventListener("dragover",e=>{if(!state.drag||state.busy)return;const cell=e.target.closest("[data-cell-date]");if(cell){e.preventDefault();e.dataTransfer.dropEffect=e.altKey?"copy":"move";cell.classList.add("wf-drop-target");}});
         root.addEventListener("dragleave",e=>e.target.closest("[data-cell-date]")?.classList.remove("wf-drop-target"));
-        root.addEventListener("drop",e=>{const cell=e.target.closest("[data-cell-date]");if(!cell||!state.drag)return;e.preventDefault();root.querySelectorAll(".wf-drop-target").forEach(el=>el.classList.remove("wf-drop-target"));try{placeShift(state.drag,cellData(cell),e.altKey);}catch(err){notice(err.message,true);}state.drag=null;});
+        root.addEventListener("drop",e=>{const cell=e.target.closest("[data-cell-date]");if(!cell||!state.drag||state.busy||state.snapshot!=="draft")return;e.preventDefault();root.querySelectorAll(".wf-drop-target").forEach(el=>el.classList.remove("wf-drop-target"));try{placeShift(state.drag,cellData(cell),e.altKey);}catch(err){notice(err.message,true);}state.drag=null;});
         root.addEventListener("dragend",()=>{state.drag=null;root.querySelectorAll(".wf-drop-target").forEach(el=>el.classList.remove("wf-drop-target"));});
-        root.addEventListener("contextmenu",e=>{const cell=e.target.closest("[data-cell-date]"),shift=e.target.closest("[data-shift-key]");if(!cell||state.snapshot!=="draft")return;e.preventDefault();root.querySelector(".wf-context-menu")?.remove();state.focusCell=cellData(cell);const box=document.createElement("div");box.className="wf-context-menu";box.setAttribute("role","menu");if(shift){state.selected=new Set([shift.dataset.shiftKey]);const [brand,id]=shift.dataset.shiftKey.split(":");box.innerHTML=`<button type="button" data-command="edit" data-brand="${brand}" data-id="${id}">Edit shift</button><button type="button" data-command="copySelected" data-key="${shift.dataset.shiftKey}">Copy shift</button><button type="button" data-command="editSelected">Label / job / comments</button><button type="button" data-command="deleteSelected">Delete from draft</button>`;}else box.innerHTML=`<button type="button" data-command="cellAdd" data-date="${state.focusCell.date}" data-staff="${state.focusCell.staff}" data-brand="${state.focusCell.brand}" data-job="${state.focusCell.job}">Add shift</button>${state.clipboard?'<button type="button" data-command="pasteCell">Paste shift</button>':""}`;box.style.left=Math.max(8,Math.min(e.clientX,window.innerWidth-240))+"px";box.style.top=Math.max(8,Math.min(e.clientY,window.innerHeight-180))+"px";root.append(box);box.querySelector("button").focus();});
+        root.addEventListener("contextmenu",e=>{const cell=e.target.closest("[data-cell-date]"),shift=e.target.closest("[data-shift-key]");if(!cell||state.busy||state.snapshot!=="draft")return;e.preventDefault();root.querySelector(".wf-context-menu")?.remove();state.focusCell=cellData(cell);const box=document.createElement("div");box.className="wf-context-menu";box.setAttribute("role","menu");if(shift){state.selected=new Set([shift.dataset.shiftKey]);
+            root.querySelectorAll("[data-select]").forEach(input=>{
+                input.checked=input.dataset.select===shift.dataset.shiftKey;
+                input.closest(".wf-shift").classList.toggle("is-selected",input.checked);
+            });
+            root.querySelectorAll(".wf-grid-toolbar [data-command=bulk]").forEach(button=>button.textContent="Selected actions (1)");
+            const [brand,id]=shift.dataset.shiftKey.split(":");box.innerHTML=`<button type="button" data-command="edit" data-brand="${brand}" data-id="${id}">Edit shift</button><button type="button" data-command="copySelected" data-key="${shift.dataset.shiftKey}">Copy shift</button><button type="button" data-command="editSelected">Label / job / comments</button><button type="button" data-command="deleteSelected">Delete from draft</button>`;}else box.innerHTML=`<button type="button" data-command="cellAdd" data-date="${state.focusCell.date}" data-staff="${state.focusCell.staff}" data-brand="${state.focusCell.brand}" data-job="${state.focusCell.job}">Add shift</button>${state.focusCell.staff?'<button type="button" data-command="cellAvailability">Record availability</button><button type="button" data-command="cellRequest">Enter time off</button>':""}${state.clipboard?'<button type="button" data-command="pasteCell">Paste shift</button>':""}`;box.style.left=Math.max(8,Math.min(e.clientX,window.innerWidth-240))+"px";box.style.top=Math.max(8,Math.min(e.clientY,window.innerHeight-180))+"px";root.append(box);box.querySelector("button").focus();});
         document.addEventListener("click",e=>{if(!e.target.closest(".wf-context-menu"))root.querySelector(".wf-context-menu")?.remove();if(!e.target.closest(".wf-menu"))root.querySelectorAll(".wf-menu[open]").forEach(m=>m.open=false);});
-        root.addEventListener("keydown",e=>{if(e.target.closest("input,textarea,select,dialog")||state.busy)return;try{if(e.key==="Escape"){root.querySelector(".wf-context-menu")?.remove();return;}if(state.snapshot!=="draft")return;const mod=e.ctrlKey||e.metaKey;if(mod&&e.key.toLowerCase()==="s"){e.preventDefault();saveDraft();}else if(mod&&e.key.toLowerCase()==="c"){e.preventDefault();copySelected();}else if(mod&&e.key.toLowerCase()==="v"&&state.focusCell){e.preventDefault();placeShift(state.clipboard,state.focusCell,true);}else if(mod&&e.key.toLowerCase()==="z"){e.preventDefault();plannerCommand(e.shiftKey?"redo":"undo",{dataset:{}});}else if(e.key==="Delete"&&state.selected.size){e.preventDefault();bulk();$("wfForm").elements.mode.value="delete";}}catch(err){notice(err.message,true);}});
+        root.addEventListener("keydown",e=>{if(e.target.closest("input,textarea,select,dialog")||state.busy)return;try{if(e.key==="Escape"){root.querySelector(".wf-context-menu")?.remove();return;}if(state.snapshot!=="draft")return;const mod=e.ctrlKey||e.metaKey;if(mod&&e.key.toLowerCase()==="s"){e.preventDefault();saveDraft();}else if(mod&&e.key.toLowerCase()==="c"){e.preventDefault();copySelected();}else if(mod&&e.key.toLowerCase()==="v"&&state.focusCell){e.preventDefault();placeShift(state.clipboard,state.focusCell,true);}else if(mod&&e.key.toLowerCase()==="z"){e.preventDefault();plannerCommand(e.shiftKey?"redo":"undo",{dataset:{}});}else if(e.key==="Delete"&&state.selected.size){e.preventDefault();bulk();if($("wfDialog").open&&$("wfForm")?.elements.mode)$("wfForm").elements.mode.value="delete";}}catch(err){notice(err.message,true);}});
         window.addEventListener("beforeunload",e=>{if(dirtyCount()){e.preventDefault();e.returnValue="";}});
     }
 

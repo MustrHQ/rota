@@ -740,3 +740,9 @@ body.admin.has-side.workforce-page {display:block;background:#fff;font-family:Ar
     #workforce .wf-grid .wf-date-head {width:auto;}
     .workforce-page .side,.workforce-page .scrim {display:none!important;}
 }
+#workforce .wf-results>label,#workforce .wf-results>div {display:block;border-top:1px solid #dde3ec;padding:12px 4px;overflow-wrap:anywhere;line-height:1.5;}
+#workforce .wf-results small {display:block;color:#51678d;margin:5px 0 2px;}
+#workforce .wf-availability-entry {border:1px solid #d5dfea;padding:12px;margin:0 0 12px;min-width:0;}
+#workforce .wf-results label:has(input:checked) {background:#ebf2ff;}
+#workforce .wf-results label:hover {background:#f2f6fc;}
+#workforce #wfIntervalCount,#workforce #wfMatchCount {font-size:12px;color:#415576;margin:12px 0;}

@@ -45,6 +45,8 @@ To save the form as a reusable template instead of creating a shift, enter a tem
 
 ### Bulk actions
 
+**Tools → Multi-edit** searches draft shifts at one kitchen. Choose a range, type, job, start or end time, a time within the shift, or a search term. Select up to 100 matches. Adjust start or end times, move by whole days, replace the label or job, or append a comment. Review the before and after list and apply to the local draft. Cancel at any step to leave shifts untouched. Complex changes that would break segment boundaries must be edited individually.
+
 Select shifts and choose assignment, unassignment, copy later in the week, swap two assignments or delete from draft. One selection can include up to 100 shifts at one kitchen. Use Quick actions to update selected labels, jobs or comments. Drag a shift to review a move, or hold Alt to copy it. Copy and paste also work from the grid context menu. Job and kitchen rows preserve assignments. A move to another kitchen requires a separately reviewed transfer. Save can commit pending changes across up to 50 kitchen weeks and 300 operations in one transaction. A stale version invalidates the entire save.
 
 ### Post a schedule
@@ -61,7 +63,7 @@ When moving an employee between kitchens, remove the old assignment and repost i
 
 Managers record requests on behalf of staff. Submitted requests can become pending, approved, refused or cancelled. Approved requests require a cancellation decision. Pending cancellation still blocks new overlapping shifts. A repeated decision with a stale request version is rejected.
 
-Resolve overlapping draft and posted shifts before approving leave or recording hard unavailability. Availability and preferred availability are information; hard unavailability is a blocking shift check. These records have explicit dates and do not create weekly recurring availability patterns.
+Resolve overlapping draft and posted shifts before approving leave or recording hard unavailability. Availability and preferred availability are information; hard unavailability is a blocking shift check. Right-click a staff member's day cell to start time off or availability for that person and date. Add up to ten availability segments and repeat them daily through a chosen date in the loaded week. Equal start and end times span a full local day. Segments cannot overlap within the new series. If any interval fails validation, the whole series rolls back. The saved intervals are dated records. They do not overwrite existing preferences or change the recurring attendance pattern.
 
 ### Coverage, warnings and forecasts
 
@@ -86,7 +88,7 @@ The server re-reads role and area/kitchen scope on each request. Area and kitche
 | Bulk assign/unassign/copy/swap/delete | Implemented within one kitchen/week |
 | Drafts, reviewed posting and frozen published snapshots | Implemented |
 | Requests and cancellation decisions | Manager-recorded workflow implemented |
-| Availability | Dated manager-recorded intervals implemented |
+| Availability | Dated intervals and multi-segment repeats within the selected week |
 | Coverage and rule checks | Configurable operational checks implemented, with the scope limits above |
 | Forecasts and budgets | Manual figures, calculated hours and basic costs |
 | Audit, CSV, print/PDF | Implemented |

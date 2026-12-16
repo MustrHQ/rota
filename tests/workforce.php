@@ -517,6 +517,27 @@ ok(!$withdrawn["published"] && $withdrawn["published_version"] === null && count
 ok($withdrawn["version"] > $edited["version"] && count($withdrawn["shifts"]) === 1, "withdrawal retains draft with new version");
 $app->mutate(array_merge($publication, ["version" => $withdrawn["version"]]));
 ok(count($app->data(1, $week)["publications"]) === 2, "reposting adds a separate publication");
+$available = [
+    "action" => "availability_series",
+    "staff_id" => 2, "brand_id" => 1, "week" => $week,
+    "version" => $app->data(1, $week)["version"],
+    "intervals" => [
+        ["kind" => "available", "start_local" => "2027-01-05T08:00", "end_local" => "2027-01-05T14:00"],
+        ["kind" => "preferred_available", "start_local" => "2027-01-05T14:00", "end_local" => "2027-01-05T18:00"],
+    ],
+];
+$clash = $available;
+$clash["intervals"][1]["start_local"] = "2027-01-05T13:00";
+fails(function () use ($app, $clash) {
+    $app->mutate($clash);
+}, "series rejects overlapping availability segments");
+$clash["intervals"][1] = ["kind" => "unavailable", "start_local" => "2027-01-04T11:00", "end_local" => "2027-01-04T13:00"];
+fails(function () use ($app, $clash) {
+    $app->mutate($clash);
+}, "series rejects a conflict with a shift in a later segment");
+ok(!$app->data(1, $week)["availability"], "a failed availability series rolls back every segment");
+$app->mutate($available);
+ok(count($app->data(1, $week)["availability"]) === 2, "adjacent availability segments saved together");
 $pdo->exec("DELETE FROM rota_account_areas WHERE admin_id=2");
 $revoked = new RotaWorkspace($pdo, 2, $tz);
 fails(function () use ($revoked) {

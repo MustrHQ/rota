@@ -196,6 +196,43 @@ const click = (selector, scope = w.document) => {
     choose("wfSnapshot","posted");
     assert.equal(w.document.querySelector('[data-command="add"]').disabled,true);
     choose("wfSnapshot","draft");
+    const emptyCell=()=>w.document.querySelector('[data-cell-staff="2"][data-cell-date="2026-12-19"]');
+    const context=()=>emptyCell().dispatchEvent(new w.MouseEvent("contextmenu",{bubbles:true,cancelable:true}));
+    context();
+    command("cellRequest");
+    assert.equal($("wfForm").elements.staff_id.value,"2");
+    assert.equal($("wfForm").elements.starts_on.value,"2026-12-19");
+    command("close");
+    context();
+    command("cellAvailability");
+    assert.equal($("wfForm").elements.staff_id.value,"2");
+    assert.equal($("wfForm").elements.first.value,"2026-12-19");
+    click("#wfNewInterval");
+    assert.equal($("wfIntervals").children.length,2);
+    command("removeInterval");
+    assert.equal($("wfIntervals").children.length,1);
+    command("close");
+    assert.equal(posts().length,0);
+    command("multi");
+    $("wfForm").elements.kind.value="assigned";
+    $("wfForm").elements.within.value="11:30";
+    await submit();
+    assert.equal($("wfForm").querySelectorAll("[name=match]").length,1);
+    click("#wfAllMatches");
+    await submit();
+    $("wfForm").elements.days.value="1";
+    $("wfForm").elements.start.value="08:30";
+    $("wfForm").elements.note.value="Example comment";
+    await submit();
+    assert.match($("wfDialogTitle").textContent,/Review/);
+    assert.match($("wfForm").textContent,/2026-12-15 08:30/);
+    assert.match($("wfForm").textContent,/Example comment/);
+    assert.equal(hasPending(),false);
+    await submit();
+    assert.equal(hasPending(),true);
+    assert.equal(posts().length,0);
+    command("undo");
+    assert.equal(hasPending(),false);
     click('[data-cell-staff="2"][data-cell-date="2026-12-19"] .wf-add');
     const f = $("wfForm");
     assert.equal(f.elements.staff_id.value,"2");
@@ -251,6 +288,14 @@ const click = (selector, scope = w.document) => {
     $("wfForm").querySelector("[name=confirmed]").checked=true;
     await submit();
     assert(calls.find(p=>p.action==="publish"&&p.confirmed==="1"));
+    context();
+    command("cellAvailability");
+    $("wfForm").elements.last.value="2026-12-20";
+    await submit();
+    const availability=posts().at(-1);
+    assert.equal(availability.action,"availability_series");
+    assert.equal(availability.intervals.length,2);
+    assert.equal(availability.intervals[1].end_local,"2026-12-20T17:00");
     for (const [week,sunday,ticks] of [["2026-03-23","2026-03-29",23],["2026-10-19","2026-10-25",25]]) {
         $("wfWeek").value=week;
         $("wfFilters").dispatchEvent(new w.Event("submit",{bubbles:true,cancelable:true}));
@@ -262,7 +307,7 @@ const click = (selector, scope = w.document) => {
     }
     assert.equal(errors.length, 0, String(errors));
     console.log(
-        "PASS DOM workflows: area, tabs, stacked bars, grouped paste, metrics, clock changes, shift cancellation, breaks, undo/redo, failed draft retention and reviewed posting",
+        "PASS DOM workflows: area, tabs, stacked bars, grouped paste, metrics, date-scoped cell actions, multi-edit review, availability repeats, clock changes, shift cancellation, breaks, undo/redo, failed draft retention and reviewed posting",
     );
 })()
     .catch((e) => {
