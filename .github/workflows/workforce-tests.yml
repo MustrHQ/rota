@@ -32,10 +32,15 @@ jobs:
           ROTA_TEST_DB: rota_test
           ROTA_TEST_PASS: test-only-password
         run: php tests/workforce.php
-      - name: Test authenticated HTTP routes
+      - name: Install browser test client
+        if: matrix.php == '8.3'
+        run: npm install --prefix "$RUNNER_TEMP/rota-ui" --ignore-scripts playwright-core@1.56.1
+      - name: Test authenticated HTTP routes and planner layout
         env:
           ROTA_TEST_DB: rota_test
           ROTA_TEST_PASS: test-only-password
+          ROTA_BROWSER_TEST: ${{ matrix.php == '8.3' && '1' || '0' }}
+          NODE_PATH: ${{ runner.temp }}/rota-ui/node_modules
         run: python3 tests/workforce-http.py
       - name: Test DOM workflows
         run: |

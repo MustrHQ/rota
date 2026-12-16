@@ -55,6 +55,8 @@ try:
     assert request('workforce_api.php', json.dumps({'action': 'publish', 'brand_id': 1, 'week': '2026-12-14', 'version': 0}).encode(), 'application/json')[0] == 403
     assert request('workforce_api.php?brand_id=1&week=2026-12-14')[0] == 200
     print('PASS HTTP workflows: login redirect, seven owner-only routes, role scope, cross-area denial, missing CSRF rejection')
+    if os.environ.get("ROTA_BROWSER_TEST") == "1":
+        subprocess.run(["node", "tests/workforce-browser.cjs"], cwd=root, check=True, timeout=90)
 finally:
     server.terminate()
     server.wait(timeout=10)
