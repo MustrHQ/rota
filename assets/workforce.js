@@ -27,6 +27,11 @@
         selected: new Set(),
         busy: false,
         loading: 0,
+        originals: [], history: [], redo: [], serial: -1, clipboard: null, drag: null,
+        interval: 60, metrics: false, layout: "gantt", zoom: "normal", sort: "asc", columns: [],
+        dock: "", dockExpanded: false, openExpanded: false, savedAt: "", loadedScope: null,
+        show: {availability:true,unavailable:true,available:true,preferred_available:true,preferred_unavailable:true,shifts:true,open:true,leave:true,details:false,comments:true,warnings:true,label:false},
+        leaveStatuses: ["submitted","pending","approved","cancel_submitted"],
     };
     const currency = root.dataset.currency;
     const iso = (d) => d.toISOString().slice(0, 10);
@@ -40,9 +45,11 @@
         return addDays(s, -((d.getUTCDay() + 6) % 7));
     };
     const instant = (s) => new Date(s.replace(" ", "T") + "Z");
+    let formatter;
+    const midnights=new Map();
     function parts(d) {
         return Object.fromEntries(
-            new Intl.DateTimeFormat("en-GB", {
+            (formatter ||= new Intl.DateTimeFormat("en-GB", {
                 timeZone: state.boot.timezone,
                 year: "numeric",
                 month: "2-digit",
@@ -50,7 +57,7 @@
                 hour: "2-digit",
                 minute: "2-digit",
                 hourCycle: "h23",
-            })
+            }))
                 .formatToParts(d)
                 .filter((p) => p.type !== "literal")
                 .map((p) => [p.type, p.value]),
@@ -61,6 +68,7 @@
         return `${p.year}-${p.month}-${p.day}T${p.hour}:${p.minute}`;
     }
     function localMidnight(day) {
+        if(midnights.has(day))return midnights.get(day);
         const target = Date.parse(day + "T00:00:00Z");
         let t = target;
         for (let i = 0; i < 4; i++) {
@@ -70,6 +78,7 @@
             );
             t += target - wall;
         }
+        midnights.set(day,t);
         return t;
     }
     const time = (s) => local(s).slice(11);
@@ -141,14 +150,23 @@
     }
     async function load() {
         if (state.busy) return;
+        if (dirtyCount()) {
+            const target = {area:$("wfArea").value,kitchen:$("wfKitchen").value,week:$("wfWeek").value};
+            const old = state.loadedScope;
+            if(old){$("wfArea").value=old.area;$("wfKitchen").innerHTML=kitchenOptions(old.kitchen);$("wfWeek").value=old.week;}
+            discardThen("Load another schedule",()=>{$("wfArea").value=target.area;$("wfKitchen").innerHTML=kitchenOptions(target.kitchen);$("wfWeek").value=target.week;load();});
+            return;
+        }
         const ticket = ++state.loading;
+        state.clipboard=null;state.focusCell=null;state.drag=null;state.loadingData=true;
         state.selected.clear();
         $("wfContent").setAttribute("aria-busy", "true");
         $("wfContent").innerHTML =
             '<div class="wf-empty">Loading schedules…</div>';
         const wk = $("wfWeek").value;
         if (!/^\d{4}-\d{2}-\d{2}$/.test(wk)) {
-            notice("Choose a week.", true);
+            state.loadingData=false;notice("Choose a week.", true);
+            $("wfContent").setAttribute("aria-busy", "false");
             return;
         }
         $("wfWeek").value = monday(wk);
@@ -165,6 +183,8 @@
             );
             if (ticket !== state.loading) return;
             state.datasets = data;
+            state.originals = clone(data); state.history=[]; state.redo=[];
+            state.loadedScope={area:$("wfArea").value,kitchen:$("wfKitchen").value,week:$("wfWeek").value};
             $("contextTitle").textContent =
                 $("wfArea").selectedOptions[0]?.textContent || "Scheduling";
             $("scopeDescription").textContent =
@@ -178,12 +198,18 @@
                 notice(e.message, true);
             }
         } finally {
-            if (ticket === state.loading)
+            if (ticket === state.loading) {
+                state.loadingData=false;
                 $("wfContent").setAttribute("aria-busy", "false");
+            }
         }
     }
     async function mutate(id, p) {
         if (state.busy) return;
+        if(p.action==="save_shift"||p.action==="bulk") {
+            stageChange(()=>p.action==="save_shift"?stageShift(id,p):stageBulk(id,p)); return;
+        }
+        requireSaved();
         const d = dataset(id);
         if (!d) throw new Error("Load this kitchen before editing.");
         state.busy = true;
@@ -257,174 +283,239 @@
             audit: renderAudit,
         };
         $("wfContent").innerHTML = views[state.tab]();
+        updateSavedState();
+        root.querySelectorAll("#wfFilters input,#wfFilters select,#wfFilters button").forEach(el=>el.disabled=state.busy);
+        if(state.snapshot==="posted") {
+            const blocked=["add","bulk","editSelected","deleteSelected","copySelected","pattern","undo","redo"];
+            $("wfContent").querySelectorAll("[data-command]").forEach(b=>{if(blocked.includes(b.dataset.command)) b.disabled=true;});
+        }
+        if(state.busy) $("wfContent").querySelectorAll("button,select,input,summary").forEach(el=>{if(el.tagName!=="SUMMARY")el.disabled=true;});
     }
     function sectionSelect(id, options, value) {
         return `<select id="${id}">${options.map(([v, l]) => `<option value="${v}" ${v === value ? "selected" : ""}>${l}</option>`).join("")}</select>`;
     }
-    function renderSchedule() {
-        const shifts = allShifts().filter(
-            (s) =>
-                !state.search ||
-                `${s.staff_name || "Open shift"} ${s.job || ""} ${s.label} ${kitchen(s.brand_id).name}`
-                    .toLowerCase()
-                    .includes(state.search.toLowerCase()),
-        );
-        let out = `<div class="wf-controls">${sectionSelect(
-            "wfGroup",
-            [
-                ["employee", "By employee"],
-                ["job", "By job"],
-                ["kitchen", "By kitchen"],
-            ],
-            state.group,
-        )}${sectionSelect(
-            "wfMode",
-            [
-                ["week", "Week grid"],
-                ["day", "Daily timeline"],
-            ],
-            state.mode,
-        )}${sectionSelect(
-            "wfSnapshot",
-            [
-                ["draft", "Draft view"],
-                ["posted", "Posted view"],
-            ],
-            state.snapshot,
-        )}<input id="wfSearch" aria-label="Search schedule" placeholder="Search employee, job or label" value="${esc(state.search)}"><button class="btn small" data-command="add">Add shift</button><button class="btn small ghost" data-command="bulk">Selected actions (${state.selected.size})</button><button class="btn small ghost" data-command="publish">Review &amp; post</button><button class="btn small ghost" data-command="pattern">Import weekly pattern</button><button class="btn small ghost" data-command="csv">CSV</button><button class="btn small ghost" data-command="print">Print / PDF</button></div>`;
-        out += state.datasets
-            .map(
-                (d) =>
-                    `<span class="wf-status">${esc(kitchen(d.brand_id).name)} · Draft v${d.version} · ${d.published_version === null ? "Not posted" : `Posted v${d.published_version}`}</span> `,
-            )
-            .join("");
-        if (state.snapshot === "posted")
-            out +=
-                '<p class="hint">Posted schedules are frozen snapshots. Choose Draft view to edit. A later publication replaces the staff-facing snapshot.</p>';
-        if (state.mode === "day") return out + renderDay(shifts);
-        const days = Array.from({ length: 7 }, (_, i) =>
-            addDays($("wfWeek").value, i),
-        );
+    function icon(name) {
+        const paths = {
+            bolt: '<path d="m13 2-8 12h6l-1 8 9-12h-6z"/>',
+            eye: '<path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/>',
+            table: '<rect x="3" y="4" width="18" height="16" rx="1"/><path d="M3 10h18M9 4v16"/>',
+            gantt: '<path d="M3 6h10M8 12h12M4 18h10"/>',
+            zoom: '<path d="m3 19 5-14 5 14M5 14h6M16 10h6M19 7v6"/>',
+            tools: '<path d="m14 5 5-2-1 5-4 2-8 10-3-3 10-8z"/>',
+            share: '<circle cx="5" cy="12" r="3"/><circle cx="19" cy="5" r="3"/><circle cx="19" cy="19" r="3"/><path d="m8 11 8-5M8 13l8 5"/>',
+            refresh: '<path d="M20 8a8 8 0 1 0 0 8M20 3v6h-6"/>',
+            save: '<path d="M4 3h13l4 4v14H3V3zM7 3v6h10V3M7 21v-8h10v8"/>',
+            plus: '<path d="M12 4v16M4 12h16"/>',
+            columns: '<path d="M5 3v18M12 3v18M19 3v18"/>',
+            copy: '<rect x="8" y="8" width="12" height="13" rx="1"/><path d="M15 5V3H3v13h2"/>',
+            undo: '<path d="M8 4 3 9l5 5M3 9h10a7 7 0 0 1 7 7"/>',
+            redo: '<path d="m16 4 5 5-5 5M21 9H11a7 7 0 0 0-7 7"/>',
+        };
+        return `<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">${paths[name] || paths.plus}</svg>`;
+    }
+    function tool(command, title, symbol, extra = "") {
+        return `<button type="button" class="wf-tool" data-command="${command}" ${extra}>${icon(symbol)}<span>${title}</span></button>`;
+    }
+    function menu(title, symbol, body) {
+        return `<details class="wf-menu"><summary>${icon(symbol)}<span>${title}</span></summary><div class="wf-menu-panel">${body}</div></details>`;
+    }
+    const menuAction = (cmd, title) => `<button type="button" data-command="${cmd}">${title}</button>`;
+    function scheduleGroups(shifts) {
         const groups = new Map();
         if (state.group === "employee") {
-            groups.set("open", { name: "Open shifts", shifts: [] });
-            for (const d of state.datasets)
-                for (const s of d.staff)
-                    if (!groups.has("s" + s.id))
-                        groups.set("s" + s.id, {
-                            name: s.name,
-                            shifts: [],
-                            staff: s.id,
-                        });
+            if (state.show.open) groups.set("open", {name: "Open shifts", shifts: [], open: true});
+            for (const d of state.datasets) for (const s of d.staff) {
+                const key = "s" + s.id;
+                if (!groups.has(key)) groups.set(key, {name:s.name, staff:Number(s.id), shifts:[], kitchens:[]});
+                groups.get(key).kitchens.push(d.brand_id);
+            }
         }
         for (const s of shifts) {
-            const key =
-                state.group === "employee"
-                    ? s.staff_id
-                        ? "s" + s.staff_id
-                        : "open"
-                    : state.group === "job"
-                      ? "r" + (s.role_id || 0)
-                      : "b" + s.brand_id;
-            if (!groups.has(key))
-                groups.set(key, {
-                    name:
-                        state.group === "job"
-                            ? s.job || "No job"
-                            : kitchen(s.brand_id).name,
-                    shifts: [],
-                });
+            if (!state.show.open && !s.staff_id) continue;
+            const key = state.group === "employee" ? (s.staff_id ? "s"+s.staff_id : "open") : state.group === "job" ? s.brand_id+":r"+(s.role_id||0) : "b"+s.brand_id;
+            if (!groups.has(key)) groups.set(key, {name:state.group === "job" ? s.job || "No job" : kitchen(s.brand_id).name, brand:s.brand_id, job:state.group==="job"?Number(s.role_id)||0:null, shifts:[]});
             groups.get(key).shifts.push(s);
         }
-        const today = (() => {
-            const p = parts(new Date());
-            return `${p.year}-${p.month}-${p.day}`;
-        })();
-        out +=
-            '<div class="wf-grid-wrap" style="margin-top:16px"><table class="wf-grid"><thead><tr><th>' +
-            esc(
-                state.group === "employee"
-                    ? "Employee"
-                    : state.group === "job"
-                      ? "Job"
-                      : "Kitchen",
-            ) +
-            "</th>" +
-            days
-                .map(
-                    (day) =>
-                        `<th class="${day === today ? "today" : ""}">${esc(labelDay(day))}</th>`,
-                )
-                .join("") +
-            "<th>Paid hours</th></tr></thead><tbody>";
-        for (const g of groups.values()) {
-            if (state.search && !g.shifts.length) continue;
-            out +=
-                `<tr><td><b>${esc(g.name)}</b></td>` +
-                days
-                    .map(
-                        (day) =>
-                            `<td class="${day === today ? "today" : ""}">${g.shifts
-                                .filter(
-                                    (s) =>
-                                        local(s.starts_at).slice(0, 10) === day,
-                                )
-                                .map(shiftHTML)
-                                .join(
-                                    "",
-                                )}${state.snapshot === "draft" ? `<button class="wf-add" data-command="add" data-date="${day}" data-staff="${g.staff || ""}" aria-label="Add shift ${esc(g.name)} ${day}">+</button>` : ""}</td>`,
-                    )
-                    .join("") +
-                `<td>${hours(g.shifts.reduce((n, s) => n + Number(s.paid_minutes || 0), 0))}</td></tr>`;
+        const q = state.search.toLowerCase();
+        return [...groups.values()].filter(g => !q || `${g.name} ${g.shifts.map(s=>`${s.job} ${s.label} ${kitchen(s.brand_id).name}`).join(" ")}`.toLowerCase().includes(q))
+            .sort((a,b)=> a.open ? -1 : b.open ? 1 : (state.group==="job" ? kitchen(a.brand).name.localeCompare(kitchen(b.brand).name,"en",{numeric:true}) || a.brand-b.brand : 0) || a.name.localeCompare(b.name, "en", {numeric:true}) * (state.sort === "desc" ? -1 : 1));
+    }
+    function toolbar() {
+        return `<div class="wf-planner-heading"><div class="wf-view-switch">${sectionSelect("wfGroup", [["employee","View by employee"],["job","View by job"],["kitchen","View by kitchen"]],state.group)}${sectionSelect("wfMode",[["week","Weekly schedule"],["day","Daily schedule"]],state.mode)}${sectionSelect("wfSnapshot",[["draft","Draft schedule"],["posted","Posted schedule"]],state.snapshot)}</div><span class="wf-version">${state.datasets.map(d=>`${esc(kitchen(d.brand_id).name)}: v${d.version}${d.published_version === null ? " · Unposted" : " · Posted v"+d.published_version}`).join(" &nbsp; | &nbsp; ")}</span></div>
+        <div class="wf-commandbar"><div class="wf-toolgroup">
+        ${menu("Quick actions", "bolt", menuAction("add","Add shift")+menuAction("bulk","Assign / unassign / swap")+menuAction("copySelected","Copy selected shift")+menuAction("editSelected","Edit label, job or comments")+menuAction("deleteSelected","Delete selected shifts")+menuAction("request","Record time off")+menuAction("availability","Record availability"))}
+        ${tool("display","Show/Hide","eye")}${tool("toggleLayout",state.layout === "gantt" ? "Table view" : "Gantt view",state.layout === "gantt" ? "table" : "gantt")}
+        ${menu("Zoom","zoom", [ ["compact","Compact"],["normal","Normal"],["large","Large"]].map(([v,l])=>`<button type="button" data-command="zoom" data-value="${v}" aria-pressed="${state.zoom===v}">${l}</button>`).join(""))}
+        ${menu("Tools","tools",menuAction("publish","Review &amp; post")+menuAction("posting","Manage schedule posting")+menuAction("bulk","Multi-edit")+menuAction("pattern","Import weekly pattern")+menuAction("templates","Shift templates")+menuAction("hours","Hours of operation"))}
+        ${tool("undo","Undo","undo",state.history.length ? "" : "disabled")}${tool("redo","Redo","redo",state.redo.length ? "" : "disabled")}
+        </div><div class="wf-toolgroup wf-tools-end">${menu("Share","share",menuAction("csv","Export schedule CSV")+menuAction("print","Print / PDF"))}${tool("refresh","Refresh","refresh")}${tool("saveDraft",`Save${dirtyCount() ? " ("+dirtyCount()+")" : ""}`,"save",!dirtyCount() || state.snapshot === "posted" ? "disabled" : "")}</div></div>
+        <div class="wf-grid-toolbar"><label class="wf-search">Search<input id="wfSearch" aria-label="Search schedule" placeholder="Search employee, job or label" value="${esc(state.search)}"></label><button type="button" class="wf-text-button" data-command="columns">${icon("columns")} Columns</button><button type="button" class="wf-text-button" data-command="bulk">Selected actions (${state.selected.size})</button><span class="wf-period-label">${esc(labelDay($("wfWeek").value))} – ${esc(labelDay(addDays($("wfWeek").value,6)))}</span>${tool("add","Add shift","plus")}</div>`;
+    }
+    function rowWarnings(g) {
+        const ids = new Set(g.shifts.map(s=>Number(s.id)));
+        return state.datasets.flatMap(d=>d.violations).filter(v=>ids.has(Number(v.shift_id)) || (g.staff && Number(v.staff_id)===g.staff));
+    }
+    function groupColumns(g) {
+        const vals = {
+            id:g.staff ? String(g.staff) : "—",
+            job:[...new Set(g.shifts.map(s=>s.job).filter(Boolean))].join(", ") || "—",
+            kitchen:[...new Set(g.shifts.map(s=>kitchen(s.brand_id).name))].join(", ") || (g.kitchens || []).map(id=>kitchen(id).name).join(", ") || "—",
+            hours:hours(g.shifts.reduce((n,s)=>n+Number(s.paid_minutes||0),0)),
+            warnings:rowWarnings(g).length || "—",
+        };
+        return state.columns.map(c=>`<td class="wf-data-column">${esc(vals[c])}</td>`).join("");
+    }
+    function availabilityClass(staff,day) {
+        if (!staff || !state.show.availability) return "";
+        const a=localMidnight(day), b=localMidnight(addDays(day,1));
+        const records=state.datasets.flatMap(d=>d.availability).filter(v=>Number(v.staff_id)===staff && +instant(v.starts_at)<b && +instant(v.ends_at)>a && state.show[v.kind]);
+        return records.some(v=>v.kind==="unavailable") ? " wf-unavailable" : records.some(v=>v.kind==="preferred_unavailable") ? " wf-preferred-unavailable" : records.some(v=>v.kind==="available") ? " wf-available" : records.length ? " wf-preferred-available" : "";
+    }
+    function leaveHTML(staff,day) {
+        if (!staff || !state.show.leave) return "";
+        const seen=new Set();
+        return state.datasets.flatMap(d=>d.requests).filter(r=>Number(r.staff_id)===staff && r.starts_on<=day && r.ends_on>=day && state.leaveStatuses.includes(r.status))
+            .filter(r=>{const k=r.brand_id+":"+r.id;if(seen.has(k))return false;seen.add(k);return true;})
+            .map(r=>`<button type="button" class="wf-leave ${["approved","cancel_submitted"].includes(r.status)?"approved":""}" data-command="showRequest" data-id="${r.id}" data-brand="${r.brand_id}" title="${esc(r.status.replaceAll("_"," "))}">${esc(r.paycode)}<small>${esc(r.status.replaceAll("_"," "))}</small></button>`).join("");
+    }
+    function dayShifts(shifts,day) {
+        const a=localMidnight(day), b=localMidnight(addDays(day,1));
+        return shifts.filter(s=>state.layout === "gantt" ? +instant(s.starts_at)<b && +instant(s.ends_at)>a : local(s.starts_at).slice(0,10)===day);
+    }
+    function shiftHTML(s,day="",lane=0) {
+        const key=s.brand_id+":"+s.id, selected=state.selected.has(key), overnight=local(s.ends_at).slice(0,10)!==local(s.starts_at).slice(0,10);
+        let style="", segments="";
+        if (state.layout==="gantt" && day) {
+            const a=localMidnight(day),b=localMidnight(addDays(day,1)),start=Math.max(a,+instant(s.starts_at)),end=Math.min(b,+instant(s.ends_at));
+            style=` style="top:${3+lane*32}px;left:${(start-a)/(b-a)*100}%;width:${Math.max(1,(end-start)/(b-a)*100)}%"`;
+            segments=`<span class="wf-segment-strip">${s.segments.map(g=>{const l=Math.max(start,+instant(g.start)),r=Math.min(end,+instant(g.end));return r>l?`<i class="${g.type}" style="left:${(l-start)/(end-start)*100}%;width:${(r-l)/(end-start)*100}%" title="${esc(g.type)}"></i>`:"";}).join("")}</span>`;
         }
-        return out + "</tbody></table></div>";
+        const title=`${s.staff_name||"Open shift"} · ${time(s.starts_at)}–${time(s.ends_at)}${overnight?" +1":""} · ${s.job||"No job"} · ${kitchen(s.brand_id).name}${s.comments?" · "+s.comments:""}`;
+        return `<div class="wf-shift ${!s.staff_id?"open":""} ${selected?"is-selected":""} ${s.segments.some(g=>g.type==="transfer")?"transfer":""}" data-shift-key="${key}" draggable="${state.snapshot==="draft"}"${style} title="${esc(title)}">${state.snapshot==="draft"?`<input type="checkbox" data-select="${key}" ${selected?"checked":""} aria-label="Select shift ${esc(title)}">`:""}<button type="button" data-command="edit" data-id="${s.id}" data-brand="${s.brand_id}">${esc(state.show.label && s.label ? s.label : time(s.starts_at)+" – "+time(s.ends_at)+(overnight?" +1":""))}${state.show.details?`<small>${esc(state.group==="employee"?s.job||kitchen(s.brand_id).name:s.staff_name||"Open shift")}</small>`:""}${s.comments && state.show.comments?'<span class="wf-comment-mark" aria-label="Has comments">●</span>':""}</button>${segments}</div>`;
     }
-    function shiftHTML(s) {
-        const key = s.brand_id + ":" + s.id;
-        return `<div class="wf-shift ${s.staff_id ? "" : "open"}">${state.snapshot === "draft" ? `<input type="checkbox" data-select="${key}" ${state.selected.has(key) ? "checked" : ""} aria-label="Select shift ${esc(s.staff_name || "Open")} ${esc(local(s.starts_at))}">` : ""}<button data-command="edit" data-id="${s.id}" data-brand="${s.brand_id}">${esc(time(s.starts_at))}–${esc(time(s.ends_at))}${local(s.ends_at).slice(0, 10) !== local(s.starts_at).slice(0, 10) ? " +1" : ""}<small>${esc(s.label || s.job || "Shift")}</small><small>${esc(state.group === "employee" ? kitchen(s.brand_id).name : s.staff_name || "Open shift")}</small></button></div>`;
+    function hourRuler(day) {
+        const start=localMidnight(day),end=localMidnight(addDays(day,1));
+        const step=state.mode==="day" ? state.interval : 60;
+        const ticks=[];
+        for(let t=start;t<end;t+=step*60000) {
+            const {hour,minute}=parts(new Date(t));
+            if(state.mode==="week" && Number(hour)%4) continue;
+            const label=minute==="00" ? hour : minute;
+            ticks.push(`<span class="${minute==="00"?"":"minor"}" style="left:${100*(t-start)/(end-start)}%" title="${hour}:${minute}">${label}</span>`);
+        }
+        return `<div class="wf-hour-ruler">${ticks.join("")}</div>`;
     }
-    function renderDay(shifts) {
-        const day = state.day || $("wfWeek").value;
-        state.day = day;
-        const a = localMidnight(day),
-            b = localMidnight(addDays(day, 1));
-        let out = `<div class="wf-card"><label>Day<input type="date" id="wfDay" value="${day}" min="${$("wfWeek").value}" max="${addDays($("wfWeek").value, 6)}"></label><p class="hint">Timeline covers the actual local day, including clock changes. Green line is recorded time worked.</p>`;
-        const byPerson = new Map();
-        for (const s of shifts)
-            if (instant(s.starts_at) < b && instant(s.ends_at) > a) {
-                const key = s.staff_id || "open";
-                if (!byPerson.has(key))
-                    byPerson.set(key, {
-                        name: s.staff_name || "Open shifts",
-                        shifts: [],
-                    });
-                byPerson.get(key).shifts.push(s);
-            }
-        for (const [id, g] of byPerson) {
-            out += `<b>${esc(g.name)}</b><div class="wf-day-time">`;
-            for (const s of g.shifts) {
-                const left = Math.max(a, +instant(s.starts_at)),
-                    right = Math.min(b, +instant(s.ends_at));
-                out += `<button class="wf-day-bar" data-command="edit" data-id="${s.id}" data-brand="${s.brand_id}" style="left:${((left - a) / (b - a)) * 100}%;width:${((right - left) / (b - a)) * 100}%">${esc(time(s.starts_at))}–${esc(time(s.ends_at))}</button>`;
-            }
-            for (const d of state.datasets)
-                for (const t of d.actuals) {
-                    if (String(t.staff_id) !== String(id)) continue;
-                    const left = Math.max(a, +instant(t.clock_in)),
-                        right = Math.min(
-                            b,
-                            t.clock_out ? +instant(t.clock_out) : Date.now(),
-                        );
-                    if (right > left)
-                        out += `<span class="wf-day-bar worked" style="left:${((left - a) / (b - a)) * 100}%;width:${((right - left) / (b - a)) * 100}%" title="Recorded time"></span>`;
+    function shiftLanes(list,day) {
+        if (!state.show.shifts) return '<div class="wf-cell-shifts"></div>';
+        if (state.layout==="table") return `<div class="wf-cell-shifts">${list.map(s=>shiftHTML(s,day)).join("")}</div>`;
+        const lanes=[];
+        const bars=[...list].sort((a,b)=>a.starts_at.localeCompare(b.starts_at)||a.ends_at.localeCompare(b.ends_at)).map(s=>{
+            let lane=lanes.findIndex(end=>end<=s.starts_at);
+            if(lane<0) lane=lanes.length;
+            lanes[lane]=s.ends_at;
+            return shiftHTML(s,day,lane);
+        });
+        const count=(localMidnight(addDays(day,1))-localMidnight(day))/60000/(state.mode==="day"?state.interval:240);
+        return `<div class="wf-cell-shifts" style="--intervals:${count};height:${Math.max(1,lanes.length)*32+4}px">${bars.join("")}</div>`;
+    }
+    function visibleShifts(g) {
+        if(!state.show.shifts) return [];
+        return state.mode==="day" ? dayShifts(g.shifts,state.day) : g.shifts;
+    }
+    function dailyMetrics(day) {
+        const start=localMidnight(day),end=localMidnight(addDays(day,1));
+        const slots=[];
+        const segments=allShifts().filter(s=>s.staff_id).flatMap(s=>s.segments.filter(g=>g.type!=="break").map(g=>({from:+instant(g.start),to:+instant(g.end),location:Number(g.brand_id),job:Number(g.role_id),staff:s.staff_id})));
+        // Work out the lowest headcount at any point in each interval, including breaks.
+        const locations=new Set(state.datasets.map(d=>d.brand_id));
+        const active=segments.filter(s=>locations.has(s.location));
+        const demand=state.datasets.flatMap(d=>d.demand.map(r=>({from:+instant(r.starts_at),to:+instant(r.ends_at),count:Number(r.required_people),job:Number(r.role_id),location:d.brand_id})));
+        for(let t=start;t<end;t+=state.interval*60000) {
+            const stop=Math.min(end,t+state.interval*60000);
+            const staff=active.filter(g=>g.from<stop&&g.to>t);
+            const targets=demand.filter(g=>g.from<stop&&g.to>t);
+            const points=[t,...[...staff,...targets].flatMap(g=>[g.from,g.to]).filter(p=>p>t&&p<stop)];
+            let minimum=Infinity,required=null,gap=0;
+            for(const p of points) {
+                const on=staff.filter(g=>g.from<=p&&p<g.to);
+                minimum=Math.min(minimum,new Set(on.map(g=>g.staff)).size);
+                const needs=targets.filter(g=>g.from<=p&&p<g.to);
+                let needed=0,short=0;
+                for(const location of locations) {
+                    const perJob=new Map();
+                    for(const r of needs.filter(r=>r.location===location))perJob.set(r.job,Math.max(r.count,perJob.get(r.job)||0));
+                    const all=perJob.get(0)||0;
+                    perJob.delete(0);
+                    const local=on.filter(g=>g.location===location);
+                    let total=0,unfilled=0;
+                    for(const [job,n] of perJob) {
+                        total+=n;
+                        unfilled+=Math.max(0,n-new Set(local.filter(g=>g.job===job).map(g=>g.staff)).size);
+                    }
+                    needed+=Math.max(all,total);
+                    short+=Math.max(unfilled,all-new Set(local.map(g=>g.staff)).size);
                 }
-            out += "</div>";
+                if(needs.length) required=Math.max(required||0,needed);
+                gap=Math.max(gap,short);
+            }
+            const {hour,minute}=parts(new Date(t));
+            slots.push({minimum,required,gap,label:`${hour}:${minute}`});
         }
-        return (
-            out +
-            (byPerson.size ? "" : "<p>No shifts on this day.</p>") +
-            "</div>"
-        );
+        const row=(title,key)=>`<tr class="wf-metric-row"><th scope="row">${title}</th>${state.columns.map(()=>"<td></td>").join("")}<td><div class="wf-metric-track">${slots.map(s=>`<span title="${s.label} · ${title}" class="${key==="gap"&&s.gap?"short":""}">${s.required===null&&key!=="minimum"?"–":s[key]}</span>`).join("")}</div></td></tr>`;
+        return row("Demand · peak","required")+row("Scheduled · minimum","minimum")+row("Unfilled · peak","gap");
+    }
+    function renderSchedule() {
+        const shifts=allShifts(), groups=scheduleGroups(shifts), today=localDateToday();
+        const days=state.mode==="day" ? [state.day && monday(state.day)===$("wfWeek").value ? state.day : $("wfWeek").value] : Array.from({length:7},(_,i)=>addDays($("wfWeek").value,i));
+        if (state.mode==="day") state.day=days[0];
+        const shown=groups.flatMap(visibleShifts);
+        const visibleKeys=new Set(shown.map(s=>s.brand_id+":"+s.id));
+        state.selected=new Set([...state.selected].filter(k=>visibleKeys.has(k)));
+        let out=toolbar();
+        if(state.snapshot==="posted") out+='<div class="wf-readonly">Posted snapshot · Switch to Draft schedule to make changes.</div>';
+        if(state.mode==="day") out+=`<div class="wf-day-navigation"><button type="button" data-command="previousDay" aria-label="Previous day">‹</button><label>Day <input type="date" id="wfDay" value="${days[0]}" min="${$("wfWeek").value}" max="${addDays($("wfWeek").value,6)}"></label><button type="button" data-command="nextDay" aria-label="Next day">›</button><label>Intervals <select id="wfInterval"><option value="60">1 hour</option><option value="15" ${state.interval===15?"selected":""}>15 minutes</option></select></label><button type="button" data-command="dailyMetrics" aria-pressed="${state.metrics}">${state.metrics?"Close":"Show"} metrics</button><span>${state.metrics?"All loaded kitchens · headcount · – means no target":"Recorded time appears as a green line."}</span></div>`;
+        const names={id:"ID",job:"Job",kitchen:"Location",hours:"Scheduled",warnings:"Warnings"};
+        out+=`<div class="wf-grid-wrap" data-interval="${state.interval}" data-zoom="${state.zoom}" data-layout="${state.layout}"><table class="wf-grid ${state.layout==="gantt"?"wf-gantt":""} ${state.mode==="day"?"wf-daily":""}"><thead><tr><th scope="col" class="wf-name-head"><label><input type="checkbox" id="wfSelectAll" aria-label="Select all visible shifts" ${shown.length && shown.every(s=>state.selected.has(s.brand_id+":"+s.id))?"checked":""} ${state.snapshot==="posted"?"disabled":""}></label><button type="button" class="wf-sort" data-command="sort">${state.group==="employee"?"Name":state.group==="job"?"Job":"Kitchen"} <small>[${groups.filter(g=>!g.open).length}]</small> ${state.sort==="asc"?"↑":"↓"}</button></th>${state.columns.map(c=>`<th scope="col" class="wf-data-column">${names[c]}</th>`).join("")}${days.map(day=>`<th scope="col" class="wf-date-head ${day===today?"today":""}"><button type="button" data-command="focusDay" data-date="${day}">${esc(labelDay(day))}</button>${state.layout==="gantt"?hourRuler(day):""}</th>`).join("")}</tr></thead><tbody>`;
+        if(state.mode==="day"&&state.metrics)out+=dailyMetrics(days[0]);
+        let groupBrand=null;
+        for(const g of groups) {
+            const visible=visibleShifts(g);
+            if(state.group==="job" && groupBrand!==g.brand) {
+                groupBrand=g.brand;
+                out+='<tr class="wf-location-row"><th scope="rowgroup" colspan="'+(1+state.columns.length+days.length)+'"><span>'+esc(kitchen(g.brand).name)+'</span></th></tr>';
+            }
+            const warnings=rowWarnings(g);
+            out+=`<tr class="${g.open?"wf-open-row":""}"><th scope="row" class="wf-name-cell">${g.open?`<button type="button" class="wf-sort wf-open-title" data-command="toggleOpen" aria-expanded="${state.openExpanded}">${state.openExpanded?"▾":"▸"} Open shifts [${g.shifts.length}]</button>`:`<div class="wf-person"><input type="checkbox" data-row-select="${esc(visible.map(s=>s.brand_id+":"+s.id).join(","))}" aria-label="Select shifts for ${esc(g.name)}" ${visible.length && visible.every(s=>state.selected.has(s.brand_id+":"+s.id))?"checked":""} ${state.snapshot==="posted"||!visible.length?"disabled":""}><span title="${esc(g.name)}">${esc(g.name)}</span>${state.show.warnings&&warnings.length?`<button type="button" class="wf-warning-icon" data-command="dock" data-value="rules" title="${warnings.length} warnings" aria-label="Show ${warnings.length} warnings">▲</button>`:""}</div>`}</th>${groupColumns(g)}`;
+            for(const day of days) {
+                const list=dayShifts(g.shifts,day), collapsed=g.open&&!state.openExpanded;
+                out+=`<td class="wf-cell ${day===today?"today":""}${availabilityClass(g.staff,day)}" tabindex="0" data-cell-date="${day}" data-cell-staff="${g.staff||0}" data-cell-brand="${g.brand||0}" data-cell-job="${g.job??""}" aria-label="${esc(g.name)} ${esc(labelDay(day))}">${collapsed?`<button type="button" class="wf-open-count" data-command="toggleOpen" aria-label="Expand ${list.length} open shifts for ${esc(labelDay(day))}">${list.length}</button>`:`${shiftLanes(list,day)}${leaveHTML(g.staff,day)}${state.snapshot==="draft"?`<button type="button" class="wf-add" data-command="cellAdd" data-date="${day}" data-staff="${g.staff||0}" data-brand="${g.brand||0}" data-job="${g.job||0}" aria-label="Add shift ${esc(g.name)} ${day}">+</button>`:""}`}${state.mode==="day"&&g.staff?workedLines(g.staff,day):""}</td>`;
+            }
+            out+='</tr>';
+        }
+        if(!groups.length) out+=`<tr><td colspan="${1+state.columns.length+days.length}" class="wf-empty">No employees or shifts match this search.</td></tr>`;
+        return out+'</tbody></table></div>'+dockHTML();
+    }
+    function workedLines(staff,day) {
+        const a=localMidnight(day),b=localMidnight(addDays(day,1));
+        return state.datasets.flatMap(d=>d.actuals).filter(t=>Number(t.staff_id)===staff).map(t=>{const l=Math.max(a,+instant(t.clock_in)),r=Math.min(b,t.clock_out?+instant(t.clock_out):Date.now());return r>l?`<span class="wf-worked-line" style="left:${(l-a)/(b-a)*100}%;width:${(r-l)/(b-a)*100}%" title="Recorded time worked"></span>`:"";}).join("");
+    }
+    function localDateToday() {
+        const p=parts(new Date()); return `${p.year}-${p.month}-${p.day}`;
+    }
+    function dockHTML() {
+        const tabs=[["coverage","Coverage"],["indicators","Indicators"],["absence","Absence calendar"],["audit","Audit"],["rules","Rule violation"]];
+        let body="";
+        if(state.dock==="coverage")body=renderCoverage();
+        if(state.dock==="rules")body=state.datasets.map(d=>`<div class="wf-card"><h3>${esc(kitchen(d.brand_id).name)} · ${d.violations.length} warnings</h3>${d.violations.map(v=>`<div class="wf-alert">${esc(v.message)}${v.shift_id?" · #"+v.shift_id:""}</div>`).join("")||"<p>No warnings in the last saved draft.</p>"}</div>`).join("");
+        if(state.dock==="audit") body=renderAudit();
+        if(state.dock==="indicators") body=`<div class="wf-dock-stats">${$("wfStats").innerHTML}</div>`+renderForecast();
+        if(state.dock==="absence") body=renderAbsence();
+        return `<section class="wf-dock ${state.dock?"is-open":""} ${state.dockExpanded?"is-expanded":""}" aria-label="Schedule add-ons"><div class="wf-dock-tabs" role="tablist">${tabs.map(([k,l])=>`<button type="button" role="tab" aria-selected="${state.dock===k}" aria-controls="wfDockPanel" data-command="dock" data-value="${k}">${l}</button>`).join("")}${state.dock?`<button type="button" class="wf-dock-size" data-command="expandDock" aria-label="${state.dockExpanded?"Restore":"Expand"} add-on">↕</button><button type="button" data-command="closeDock" aria-label="Close add-on">×</button>`:""}</div>${state.dock?`<div id="wfDockPanel" class="wf-dock-content" role="tabpanel"><p class="wf-scope">All loaded kitchens · employee search does not filter this panel${state.dock==="rules"?" · last saved draft":""}</p>${body}</div>`:""}</section>`;
+    }
+    function renderAbsence() {
+        const days=Array.from({length:7},(_,i)=>addDays($("wfWeek").value,i));
+        const staff=new Map();state.datasets.forEach(d=>d.staff.forEach(s=>staff.set(Number(s.id),s.name)));
+        return `<div class="wf-controls"><button type="button" class="btn small" data-command="request">Record time off</button></div><table class="wf-list"><thead><tr><th>Employee</th>${days.map(day=>`<th>${esc(labelDay(day))}</th>`).join("")}</tr></thead><tbody>${[...staff].filter(([id])=>state.datasets.some(d=>d.requests.some(r=>Number(r.staff_id)===id))).map(([id,name])=>`<tr><th>${esc(name)}</th>${days.map(day=>`<td>${leaveHTML(id,day)}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
     }
     function renderCoverage() {
         let out =
@@ -552,7 +643,7 @@
                     worked = 0,
                     cost = 0,
                     workedCost = 0;
-                for (const s of d.shifts)
+                for (const s of (state.snapshot === "posted" ? d.published : d.shifts))
                     for (const g of s.segments)
                         if (g.type !== "break") {
                             const minutes =
@@ -642,10 +733,79 @@
             String(Math.abs(n) % 60).padStart(2, "0")
         );
     }
-    function segmentHTML(g = {}) {
-        return `<div class="wf-segment"><div class="wf-segment-fields"><label>Type<select name="type">${["regular", "break", "transfer"].map((t) => `<option ${t === g.type ? "selected" : ""}>${t}</option>`).join("")}</select></label><label>Start<input name="start_local" type="datetime-local" value="${esc(g.start_local || "")}" required>${offsetSelect("start_offset", g.start_offset)}</label><label>End<input name="end_local" type="datetime-local" value="${esc(g.end_local || "")}" required>${offsetSelect("end_offset", g.end_offset)}</label><label>Transfer destination<select name="brand_id">${state.boot.kitchens.map((k) => `<option value="${k.id}" ${Number(k.id) === Number(g.brand_id) ? "selected" : ""}>${esc(k.name)}</option>`).join("")}</select></label><label>Transfer job${roleSelect(g.role_id)}</label><button type="button" class="btn ghost small" data-command="removeSegment">Remove segment</button></div></div>`;
+    const spanText = ms => {
+        const n=Math.round(ms/60000);
+        return `${String(Math.floor(n/60)).padStart(2,"0")}:${String(n%60).padStart(2,"0")}`;
+    };
+    function readSegments(form) {
+        return [...form.querySelectorAll(".wf-segment")].map(el=>
+            Object.fromEntries([...el.querySelectorAll("input,select")].map(i=>[i.name,i.value])));
     }
-    function shiftEditor(brand, id = 0, day = "", staff = 0) {
+    function updateTimeline() {
+        const panel=$("wfSpan");
+        if(!panel) return;
+        const rows=[...$("segments").children];
+        for(const row of rows) {
+            const transfer=row.querySelector("[name=type]").value==="transfer";
+            row.querySelectorAll(".wf-destination").forEach(label=>label.hidden=!transfer);
+            row.querySelector("[data-command=removeSegment]").disabled=rows.length===1;
+            row.querySelector(".wf-break-box").hidden=row.querySelector("[name=type]").value==="break";
+        }
+        const save=$("wfForm").querySelector("[type=submit]");
+        save.textContent=$("wfForm").elements.template_name.value.trim()?"Save template only":"Apply to draft";
+        try {
+            const segs=readSegments($("wfForm")).map(g=>({...g,a:+instant(wallInstant(g.start_local,g.start_offset)),b:+instant(wallInstant(g.end_local,g.end_offset))}));
+            if(!segs.length||segs.some((s,i)=>s.b<=s.a||i>0&&s.a!==segs[i-1].b))throw new Error("Check segment times. Each segment must start where the previous one ends.");
+            const span=segs.at(-1).b-segs[0].a,paid=segs.reduce((total,s)=>total+(s.type==="break"?0:s.b-s.a),0);
+            if(span>86400000||!paid)throw new Error("Include paid work and keep the shift within 24 hours.");
+            panel.innerHTML=`<strong>${segs[0].start_local.slice(11)}–${segs.at(-1).end_local.slice(11)}${segs[0].start_local.slice(0,10)!==segs.at(-1).end_local.slice(0,10)?" +1":""} [${spanText(span)}]</strong><span>Paid ${spanText(paid)} · Break ${spanText(span-paid)}</span><div class="wf-span-track">${segs.map(s=>`<i class="${s.type}" style="width:${100*(s.b-s.a)/span}%" title="${s.type} ${spanText(s.b-s.a)}"></i>`).join("")}</div>`;
+            rows.forEach((row,i)=>row.querySelector(".wf-segment-length").textContent=spanText(segs[i].b-segs[i].a));
+        }catch(err){
+            panel.textContent=err.message;
+            rows.forEach(row=>row.querySelector(".wf-segment-length").textContent="");
+        }
+    }
+    function splitForBreak(b) {
+        const row=b.closest(".wf-segment"),source=readSegments(row.parentElement)[[...row.parentElement.children].indexOf(row)];
+        const a=+instant(wallInstant(source.start_local,source.start_offset)),z=+instant(wallInstant(source.end_local,source.end_offset));
+        const length=Number(row.querySelector(".wf-break-min").value);
+        const when=row.querySelector(".wf-break-time").value;
+        if(!when || !Number.isInteger(length)||length<1||length>1440)throw new Error("Choose the break start and length in minutes.");
+        let day=source.start_local.slice(0,10);
+        if(when<source.start_local.slice(11)&&day!==source.end_local.slice(0,10))day=addDays(day,1);
+        const start=wallInstant(day+"T"+when),t=+instant(start),u=t+length*60000;
+        if(!(a<t&&t<u&&u<z))throw new Error("The break must fit inside the selected work segment.");
+        if($("segments").children.length>28)throw new Error("This would exceed the 30-segment limit.");
+        const end=new Date(u).toISOString().slice(0,19).replace("T"," ");
+        row.outerHTML=[
+            {...source,end_local:local(start),end_offset:offset(start)},
+            {...source,type:"break",start_local:local(start),start_offset:offset(start),end_local:local(end),end_offset:offset(end)},
+            {...source,start_local:local(end),start_offset:offset(end)}
+        ].map(segmentHTML).join("");
+        updateTimeline();
+    }
+    function shiftEditorChange(e) {
+        if(!$("wfSpan"))return;
+        const row=e.target.closest(".wf-segment");
+        if(row&&["start_local","end_local"].includes(e.target.name)) {
+            row.querySelector(`[name=${e.target.name.replace("_local","_offset")}]`).value="";
+            const start=row.querySelector("[name=start_local]").value,end=row.querySelector("[name=end_local]");
+            if(start&&end.value&&[start.slice(0,10),addDays(start.slice(0,10),1)].includes(end.value.slice(0,10))) {
+                const time=end.value.slice(11),day=start.slice(0,10);
+                const next=time<start.slice(11) && !row.querySelector("[name=end_offset]").value;
+                if(next||row.dataset.autoDay==="1") {
+                    end.value=(next?addDays(day,1):day)+"T"+time;
+                    row.dataset.autoDay=next?"1":"0";
+                }
+            }
+        }
+        updateTimeline();
+    }
+    function segmentHTML(g = {}) {
+        return `<div class="wf-segment"><div class="wf-segment-title">Segment <b class="wf-segment-length"></b><button type="button" data-command="insertBefore">+ Before</button><button type="button" data-command="insertAfter">+ After</button></div><div class="wf-segment-fields"><label>Type<select name="type">${["regular", "break", "transfer"].map((t) => `<option ${t === g.type ? "selected" : ""}>${t}</option>`).join("")}</select></label><label>Start<input name="start_local" type="datetime-local" value="${esc(g.start_local || "")}" required>${offsetSelect("start_offset", g.start_offset)}</label><label>End<input name="end_local" type="datetime-local" value="${esc(g.end_local || "")}" required>${offsetSelect("end_offset", g.end_offset)}</label><label class="wf-destination">Transfer destination<select name="brand_id">${state.boot.kitchens.map((k) => `<option value="${k.id}" ${Number(k.id) === Number(g.brand_id) ? "selected" : ""}>${esc(k.name)}</option>`).join("")}</select></label><label class="wf-destination">Transfer job${roleSelect(g.role_id)}</label><button type="button" class="btn ghost small" data-command="removeSegment">Remove segment</button></div><details class="wf-break-box"><summary>Insert a break</summary><div><label>Start<input class="wf-break-time" type="time"></label><label>Minutes<input class="wf-break-min" type="number" value="30"></label><button type="button" class="btn ghost small" data-command="splitBreak">Insert</button></div></details></div>`;
+    }
+    function shiftEditor(brand, id = 0, day = "", staff = 0, job = 0) {
+        if(!day && state.mode==="day")day=state.day;
         const d = dataset(brand),
             s = d.shifts.find((s) => Number(s.id) === Number(id));
         if (state.snapshot === "posted" && id) {
@@ -677,16 +837,9 @@
               ];
         dialog(
             s ? "Edit shift" : "Add shift",
-            `<div class="wf-form-grid"><label>Employee${staffSelect(d, s?.staff_id || staff)}</label><label>Job${roleSelect(s?.role_id)}</label><label>Label<input name="label" maxlength="80" value="${esc(s?.label || "")}"></label><label>Comments<textarea name="comments" maxlength="2000">${esc(s?.comments || "")}</textarea></label></div><div class="wf-controls"><select id="templateChoice"><option value="">Use saved template…</option>${d.templates.map((t) => `<option value="${t.id}">${esc(t.name)}</option>`).join("")}</select><button type="button" class="btn small ghost" data-command="templateLoad">Load template</button></div><p class="hint">Segments must follow consecutively. Break segments are unpaid. Transfers require access to the destination and an employee/job assignment there.</p><div id="segments">${segments.map(segmentHTML).join("")}</div><button type="button" class="btn small ghost" data-command="addSegment">Add segment</button><label style="margin-top:14px">Repeat for consecutive days in this week<input name="repeat_days" type="number" value="1" min="1" max="7" required></label><label style="margin-top:14px">Save as a template instead (optional name)<input name="template_name" maxlength="80"></label>`,
+            `<div id="wfSpan" aria-live="polite"></div><div class="wf-form-grid"><label>Employee${staffSelect(d, s?.staff_id || staff)}</label><label>Job${roleSelect(s?.role_id||job)}</label><label>Label<input name="label" maxlength="80" value="${esc(s?.label || "")}"></label><label>Comments<textarea name="comments" maxlength="2000">${esc(s?.comments || "")}</textarea></label></div><div class="wf-controls"><select id="templateChoice"><option value="">Use saved template…</option>${d.templates.map((t) => `<option value="${t.id}">${esc(t.name)}</option>`).join("")}</select><button type="button" class="btn small ghost" data-command="templateLoad">Load template</button></div><p class="hint">Segments must follow consecutively. Break segments are unpaid. Transfers require access to the destination and an employee/job assignment there.</p><div id="segments">${segments.map(segmentHTML).join("")}</div><button type="button" class="btn small ghost" data-command="addSegment">Add segment</button><label style="margin-top:14px">Repeat for consecutive days in this week<input name="repeat_days" type="number" value="1" min="1" max="7" required></label><label style="margin-top:14px">Save as a template instead (optional name)<input name="template_name" maxlength="80"></label>`,
             async (f, form) => {
-                const segs = [...form.querySelectorAll(".wf-segment")].map(
-                    (el) =>
-                        Object.fromEntries(
-                            [...el.querySelectorAll("input,select")].map(
-                                (i) => [i.name, i.value],
-                            ),
-                        ),
-                );
+                const segs=readSegments(form);
                 const p = {
                     action: "save_shift",
                     id,
@@ -697,7 +850,7 @@
                     repeat_days: Number(f.get("repeat_days")),
                     segments: segs,
                 };
-                if (f.get("template_name")) {
+                if (f.get("template_name").trim()) {
                     await mutate(brand, {
                         ...p,
                         action: "save_template",
@@ -709,6 +862,9 @@
             },
         );
         $("wfDialogBody").dataset.brand = brand;
+        $("wfForm").addEventListener("change",shiftEditorChange);
+        $("wfForm").elements.template_name.addEventListener("input",updateTimeline);
+        updateTimeline();
     }
     function basicForm(kind, brand) {
         const d = dataset(brand);
@@ -873,11 +1029,15 @@
     }
     root.addEventListener("click", async (e) => {
         const b = e.target.closest("[data-command]");
-        if (!b || state.busy) return;
+        if (!b || state.busy || state.loadingData) return;
         const cmd = b.dataset.command,
             brand = Number(b.dataset.brand),
             id = Number(b.dataset.id);
         try {
+            root.querySelector(".wf-context-menu")?.remove();
+            if(state.snapshot==="posted"&&["add","bulk","editSelected","deleteSelected","copySelected","pattern","pasteCell","cellAdd","undo","redo"].includes(cmd))throw new Error("Switch to the draft schedule first.");
+            if (plannerCommand(cmd,b)) return;
+            if (["publish","pattern","request","availability","demand","rules","forecast","transition","remove_availability","remove_demand"].includes(cmd)) requireSaved();
             if (cmd === "close") $("wfDialog").close();
             else if (cmd === "add")
                 pickKitchen("Choose kitchen", (k) =>
@@ -929,22 +1089,18 @@
                     "<p>Remove this record? The audit trail will retain its previous values.</p>",
                     () => mutate(brand, { action: cmd, id }),
                 );
-            else if (cmd === "addSegment") {
-                const last = $("segments").lastElementChild;
-                const start =
-                    last?.querySelector("[name=end_local]").value ||
-                    $("wfWeek").value + "T09:00";
-                $("segments").insertAdjacentHTML(
-                    "beforeend",
-                    segmentHTML({
-                        type: "regular",
-                        start_local: start,
-                        end_local: start,
-                    }),
-                );
+            else if (["insertBefore","insertAfter","addSegment"].includes(cmd)) {
+                if($("segments").children.length>=30)throw new Error("Use up to 30 segments.");
+                const before=cmd==="insertBefore",row=b.closest(".wf-segment")||$("segments").lastElementChild;
+                const boundary=row.querySelector(before?"[name=start_local]":"[name=end_local]").value;
+                row.insertAdjacentHTML(before?"beforebegin":"afterend",segmentHTML({type:"regular",start_local:boundary,end_local:boundary,brand_id:Number($("wfDialogBody").dataset.brand)}));
+                updateTimeline();
+            } else if(cmd==="splitBreak") {
+                try {splitForBreak(b);$("dialogError").textContent="";}catch(err){$("dialogError").textContent=err.message;}
             } else if (cmd === "removeSegment") {
                 if ($("segments").children.length > 1)
                     b.closest(".wf-segment").remove();
+                updateTimeline();
             } else if (cmd === "templateLoad") {
                 const d = dataset(Number($("wfDialogBody").dataset.brand)),
                     t = d.templates.find(
@@ -977,19 +1133,26 @@
                     f.elements.label.value = p.label;
                     f.elements.comments.value = p.comments;
                     f.querySelector("[name=role_id]").value = p.role_id || 0;
+                    updateTimeline();
                 }
             } else if (cmd === "csv") csv();
             else if (cmd === "print") window.print();
         } catch (err) {
-            notice(err.message, true);
+            if($("wfDialog").open)$("dialogError").textContent=err.message;
+            else notice(err.message, true);
         }
     });
     root.addEventListener("change", (e) => {
+        if(e.target.id==="wfSelectAll"||e.target.matches("[data-row-select]")) {
+            const keys=e.target.id==="wfSelectAll" ? scheduleGroups(allShifts()).flatMap(visibleShifts).map(s=>s.brand_id+":"+s.id) : e.target.dataset.rowSelect.split(",").filter(Boolean);
+            for(const key of keys)if(e.target.checked)state.selected.add(key);else state.selected.delete(key);
+            render(); return;
+        }
         if (e.target.matches("[data-select]")) {
             if (e.target.checked) state.selected.add(e.target.dataset.select);
             else state.selected.delete(e.target.dataset.select);
-            const b = root.querySelector("[data-command=bulk]");
-            if (b) b.textContent = `Selected actions (${state.selected.size})`;
+            root.querySelectorAll(".wf-grid-toolbar [data-command=bulk]").forEach(b=>b.textContent=`Selected actions (${state.selected.size})`);
+            e.target.closest(".wf-shift")?.classList.toggle("is-selected",e.target.checked);
         }
         if (e.target.id === "wfGroup") {
             state.group = e.target.value;
@@ -1004,6 +1167,7 @@
             state.selected.clear();
             render();
         }
+        if(e.target.id==="wfInterval"){state.interval=Number(e.target.value);render();}
         if (e.target.id === "wfDay") {
             state.day = e.target.value;
             render();
@@ -1020,7 +1184,7 @@
     });
     $("wfTabs").onclick = (e) => {
         const b = e.target.closest("[data-tab]");
-        if (b) {
+        if (b && !state.busy && !state.loadingData) {
             state.tab = b.dataset.tab;
             render();
         }
@@ -1052,6 +1216,225 @@
         state.day = null;
         load();
     };
+    const clone = (v) => JSON.parse(JSON.stringify(v));
+    function shiftPayload(s) {
+        return {id:Number(s.id)>0?Number(s.id):0, staff_id:Number(s.staff_id)||0, role_id:Number(s.role_id)||0, label:s.label||"", comments:s.comments||"", repeat_days:1,
+            segments:s.segments.map(g=>({type:g.type,brand_id:Number(g.brand_id),role_id:Number(g.role_id)||0,start_local:local(g.start),end_local:local(g.end),start_offset:offset(g.start),end_offset:offset(g.end)}))};
+    }
+    const signature = s => JSON.stringify([Number(s.staff_id)||0, Number(s.role_id)||0, s.label||"",s.comments||"",s.segments.map(g=>[g.type,Number(g.brand_id),Number(g.role_id)||0,g.start,g.end])]);
+    function dirtyCount() {
+        let count=0;
+        for(const d of state.datasets) {
+            const old=state.originals.find(x=>x.brand_id===d.brand_id);
+            if(!old) continue;
+            count+=d.shifts.filter(s=>!old.shifts.some(o=>Number(o.id)===Number(s.id)&&signature(o)===signature(s))).length;
+            count+=old.shifts.filter(s=>!d.shifts.some(n=>Number(n.id)===Number(s.id))).length;
+        }
+        return count;
+    }
+    function updateSavedState() {
+        const el=$("wfSavedState");if(el) el.textContent=dirtyCount()?`${dirtyCount()} unsaved shift changes`:state.savedAt?`Saved · ${state.savedAt}`:"Loaded";
+    }
+    function snapshot() {return state.datasets.map(d=>({brand_id:d.brand_id,shifts:clone(d.shifts)}));}
+    function restoreSnapshot(value) {for(const d of state.datasets) {const s=value.find(x=>x.brand_id===d.brand_id);if(s)d.shifts=clone(s.shifts);}state.selected.clear();}
+    function stageChange(fn) {
+        if(state.snapshot!=="draft") throw new Error("Switch to Draft schedule before editing.");
+        const before=snapshot();
+        try{fn();}catch(e){restoreSnapshot(before);throw e;}
+        state.history.push(before);if(state.history.length>30)state.history.shift();state.redo=[];
+        state.selected.clear();$("wfDialog").close();notice("Changes applied locally. Choose Save to save the draft.");render();
+    }
+    function wallInstant(value, explicit="") {
+        if(!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(value))throw new Error("Enter a valid date and time for every segment.");
+        if(explicit) {
+            const t=Date.parse(value+explicit);
+            if(!Number.isFinite(t)||local(new Date(t).toISOString().slice(0,19).replace("T"," "))!==value)throw new Error("The UTC offset does not match that local time.");
+            return new Date(t).toISOString().slice(0,19).replace("T"," ");
+        }
+        const wall=Date.parse(value+":00Z"), offsets=new Set();
+        for(let h=-36;h<=36;h+=12) {const t=wall+h*3600000,p=parts(new Date(t));offsets.add(Date.parse(`${p.year}-${p.month}-${p.day}T${p.hour}:${p.minute}:00Z`)-t);}
+        const matches=[...offsets].map(o=>wall-o).filter(t=>local(new Date(t).toISOString().slice(0,19).replace("T"," "))===value);
+        if(matches.length!==1)throw new Error(matches.length?"This clock-change time occurs twice. Choose the explicit UTC offset.":"This local time does not exist because the clocks change.");
+        return new Date(matches[0]).toISOString().slice(0,19).replace("T"," ");
+    }
+    function previewShift(brand,p,id) {
+        const d=dataset(brand),staff=d.staff.find(s=>Number(s.id)===Number(p.staff_id));
+        if(Number(p.staff_id)&&!staff)throw new Error("The employee is not assigned to this kitchen.");
+        const role=state.boot.roles.find(r=>Number(r.id)===Number(p.role_id));
+        if(Number(p.role_id)&&!role)throw new Error("Choose an active job.");
+        if(!p.segments?.length||p.segments.length>30)throw new Error("Use between 1 and 30 consecutive segments.");
+        const segments=p.segments.map(g=>({type:g.type,brand_id:g.type==="transfer"?Number(g.brand_id):brand,role_id:g.type==="transfer"?Number(g.role_id)||0:Number(p.role_id)||0,start:wallInstant(g.start_local,g.start_offset),end:wallInstant(g.end_local,g.end_offset)}));
+        for(let i=0;i<segments.length;i++) {
+            const g=segments[i];if(!["regular","break","transfer"].includes(g.type)||g.end<=g.start||i&&segments[i-1].end!==g.start)throw new Error("Segments must be positive in length and follow consecutively.");
+            if(!kitchen(g.brand_id))throw new Error("A segment is outside your assigned locations.");
+        }
+        const start=segments[0].start,end=segments.at(-1).end;
+        if(monday(local(start).slice(0,10))!==d.week)throw new Error("The shift must start within the selected week.");
+        if(!segments.some(s=>s.type!=="break"))throw new Error("Include paid work in the shift.");
+        if(+instant(end)-instant(start)>86400000)throw new Error("A shift cannot exceed 24 elapsed hours.");
+        if((p.label||"").length>80||(p.comments||"").length>2000)throw new Error("Use a label up to 80 characters and comments up to 2000 characters.");
+        return {id,brand_id:brand,staff_id:staff?Number(staff.id):null,staff_name:staff?.name||null,hourly_rate:staff?.hourly_rate||0,role_id:role?Number(role.id):null,job:role?.name||null,label:p.label||"",comments:p.comments||"",starts_at:start,ends_at:end,segments,paid_minutes:segments.filter(g=>g.type!=="break").reduce((n,g)=>n+(instant(g.end)-instant(g.start))/60000,0)};
+    }
+    function stageShift(brand,p) {
+        const d=dataset(brand),repeat=Number(p.repeat_days||1),existing=Number(p.id||0);
+        if(!Number.isInteger(repeat)||repeat<1||repeat>7)throw new Error("Repeat for 1 to 7 days within this week.");
+        if(existing&&!d.shifts.some(s=>Number(s.id)===existing))throw new Error("This shift is no longer in the draft.");
+        for(let i=0;i<repeat;i++) {
+            const entry=clone(p);
+            if(i)entry.segments=entry.segments.map(g=>({...g,start_local:addDays(g.start_local.slice(0,10),i)+g.start_local.slice(10),end_local:addDays(g.end_local.slice(0,10),i)+g.end_local.slice(10),start_offset:"",end_offset:""}));
+            const id=i===0&&existing?existing:state.serial--;
+            const shift=previewShift(brand,entry,id),index=d.shifts.findIndex(s=>Number(s.id)===id);
+            if(index<0)d.shifts.push(shift);else d.shifts[index]=shift;
+        }
+    }
+    function stageBulk(brand,p) {
+        const d=dataset(brand),ids=new Set((p.ids||[]).map(Number));
+        const records=d.shifts.filter(s=>ids.has(Number(s.id)));
+        if(records.length!==ids.size||!ids.size||ids.size>100)throw new Error("Select 1 to 100 shifts from one kitchen.");
+        if(p.mode==="delete"){d.shifts=d.shifts.filter(s=>!ids.has(Number(s.id)));return;}
+        if(p.mode==="swap"&&records.length!==2)throw new Error("Select exactly two shifts to swap.");
+        const assignments=records.map(s=>s.staff_id);
+        records.forEach((s,i)=>{
+            const v=shiftPayload(s);v.id=s.id;
+            if(p.mode==="assign"){if(!Number(p.staff_id))throw new Error("Choose an employee.");v.staff_id=Number(p.staff_id);}
+            else if(p.mode==="unassign")v.staff_id=0;
+            else if(p.mode==="swap")v.staff_id=assignments[1-i]||0;
+            else if(p.mode==="copy") {const days=Number(p.days);if(!Number.isInteger(days)||days<1||days>6)throw new Error("Copy by 1 to 6 days within this week.");v.id=0;v.segments=v.segments.map(g=>({...g,start_local:addDays(g.start_local.slice(0,10),days)+g.start_local.slice(10),end_local:addDays(g.end_local.slice(0,10),days)+g.end_local.slice(10),start_offset:"",end_offset:""}));}
+            else if(p.mode==="edit") {const fields=p.fields||[];if(!fields.length)throw new Error("Choose at least one field to edit.");for(const field of fields)if(["label","comments","role_id"].includes(field))v[field]=p[field]||"";}
+            else throw new Error("Unknown selected action.");
+            stageShift(brand,v);
+        });
+    }
+    async function saveDraft() {
+        if(!dirtyCount()||state.busy)return;
+        const batches=[];
+        const chunks=(ids,mode,changes)=>{for(let i=0;i<ids.length;i+=100)changes.push({action:"bulk",mode,ids:ids.slice(i,i+100)});};
+        for(const d of state.datasets) {
+            const old=state.originals.find(o=>o.brand_id===d.brand_id),changes=[];
+            if(!old)continue;
+            const changed=d.shifts.filter(s=>!old.shifts.some(o=>Number(o.id)===Number(s.id)&&signature(o)===signature(s)));
+            const deleted=old.shifts.filter(s=>!d.shifts.some(n=>Number(n.id)===Number(s.id))).map(s=>Number(s.id));
+            chunks(changed.filter(s=>Number(s.id)>0).map(s=>Number(s.id)),"unassign",changes);
+            chunks(deleted,"delete",changes);
+            for(const s of changed)changes.push({action:"save_shift",...shiftPayload(s)});
+            if(changes.length)batches.push({brand_id:d.brand_id,week:d.week,version:old.version,changes});
+        }
+        state.busy=true;render();
+        try {const out=await api({action:"save_workspace",batches},true);state.originals=clone(state.datasets);state.history=[];state.redo=[];state.savedAt=new Date().toLocaleTimeString("en-GB",{hour:"2-digit",minute:"2-digit"});state.busy=false;await load();notice(out.message);}
+        catch(e){notice(e.message+" Your pending changes are still available. Refresh to discard them and reload if another manager changed the schedule.",true);}
+        finally{state.busy=false;render();}
+    }
+    function requireSaved() {if(dirtyCount())throw new Error("Save or discard pending shift changes before continuing.");}
+    function discardThen(title,fn) {
+        if(!dirtyCount()){fn();return;}
+        dialog(title,`<p>${dirtyCount()} shift changes have not been saved. Discard them and continue?</p>`,()=>{state.datasets=clone(state.originals);state.history=[];state.redo=[];$("wfDialog").close();fn();});
+        $("wfForm").querySelector("[type=submit]").textContent="Discard changes";
+    }
+    function rememberView() {
+        try{localStorage.setItem("mustrhq.schedule.view.v1",JSON.stringify({layout:state.layout,zoom:state.zoom,columns:state.columns,show:state.show,sort:state.sort,leaveStatuses:state.leaveStatuses}));}catch(e){/* Layout still works with storage disabled. */}
+    }
+    function restoreView() {
+        try{const p=JSON.parse(localStorage.getItem("mustrhq.schedule.view.v1")||"null");if(!p)return;
+            if(["gantt","table"].includes(p.layout))state.layout=p.layout;
+            if(["compact","normal","large"].includes(p.zoom))state.zoom=p.zoom;
+            if(["asc","desc"].includes(p.sort))state.sort=p.sort;
+            if(Array.isArray(p.columns))state.columns=[...new Set(p.columns.filter(c=>["id","job","kitchen","hours","warnings"].includes(c)))];
+            for(const k of Object.keys(state.show))if(typeof p.show?.[k]==="boolean")state.show[k]=p.show[k];
+            if(Array.isArray(p.leaveStatuses))state.leaveStatuses=p.leaveStatuses.filter(s=>["submitted","pending","approved","refused","cancel_submitted","cancelled"].includes(s));
+        }catch(e){/* Ignore stale preferences. */}
+    }
+    function displayDialog() {
+        const labels={availability:"Availability overlays",unavailable:"Unavailable",available:"Available",preferred_available:"Preferred available",preferred_unavailable:"Preferred unavailable",shifts:"Schedule shifts",open:"Open shifts",leave:"Time-off requests",details:"Job / location details",comments:"Comment indicators",warnings:"Rule-violation indicators",label:"Show shift labels instead of times"};
+        dialog("Show/Hide",`<div class="wf-display-options">${Object.entries(labels).map(([k,l])=>`<label><input type="checkbox" name="${k}" ${state.show[k]?"checked":""}> ${l}</label>`).join("")}</div><h3>Time-off statuses</h3><div class="wf-display-options">${["submitted","pending","approved","refused","cancel_submitted","cancelled"].map(s=>`<label><input type="checkbox" name="statuses" value="${s}" ${state.leaveStatuses.includes(s)?"checked":""}> ${esc(s.replaceAll("_"," "))}</label>`).join("")}</div>`,(f)=>{for(const k of Object.keys(labels))state.show[k]=f.has(k);state.leaveStatuses=f.getAll("statuses");rememberView();$("wfDialog").close();render();});
+        $("wfForm").querySelector("[type=submit]").textContent="Apply";
+    }
+    function columnsDialog() {
+        const labels={id:"Employee ID",job:"Job",kitchen:"Location",hours:"Scheduled hours",warnings:"Rule violations"};
+        const order=[...state.columns,...Object.keys(labels).filter(c=>!state.columns.includes(c))];
+        dialog("Select columns",`<p>Name remains visible. Move selected columns into the required order.</p><div id="wfColumnList">${order.map(c=>`<div class="wf-column-option"><label><input type="checkbox" name="column" value="${c}" ${state.columns.includes(c)?"checked":""}> ${labels[c]}</label><button type="button" data-command="columnUp" aria-label="Move ${labels[c]} up">↑</button><button type="button" data-command="columnDown" aria-label="Move ${labels[c]} down">↓</button></div>`).join("")}</div>`,(f,form)=>{state.columns=[...form.querySelectorAll("[name=column]:checked")].map(i=>i.value);rememberView();$("wfDialog").close();render();});
+        $("wfForm").querySelector("[type=submit]").textContent="Apply";
+    }
+    function postingDialog(brand) {
+        const d=dataset(brand);
+        dialog("Manage schedule posting · "+kitchen(brand).name,`<p>Draft v${d.version}. ${d.published_version===null?"No schedule is posted.":"Posted v"+d.published_version+"."}</p><label>Action<select name="posting_action"><option value="publish">Post reviewed draft</option>${d.published_version!==null?'<option value="unpublish">Withdraw posted schedule</option>':""}</select></label><p>Withdrawing hides the posted snapshot. Its history and the draft are retained. Posting does not send external notifications.</p><label><input type="checkbox" name="confirmed" value="1" required> I have reviewed this change.</label><h3>Posting history</h3>${(d.publications||[]).map(p=>`<p>Version ${p.version} · ${esc(local(p.posted_at).replace("T"," "))}</p>`).join("")||"<p>No previous publications.</p>"}`,(f)=>mutate(brand,{action:f.get("posting_action"),confirmed:f.get("confirmed")}));
+    }
+    function templatesDialog(brand) {
+        const d=dataset(brand);
+        dialog("Shift templates · "+kitchen(brand).name,`<p>Save a template from the shift editor. Templates belong to this kitchen.</p>${d.templates.map(t=>`<div class="wf-template-row"><span>${esc(t.name)}</span><button type="button" class="btn small ghost" data-command="deleteTemplate" data-id="${t.id}" data-brand="${brand}">Remove</button></div>`).join("")||"<p>No templates saved.</p>"}`,()=>$("wfDialog").close());
+        $("wfForm").querySelector("[type=submit]").textContent="Done";
+    }
+    function findShift(key) {const [brand,id]=key.split(":").map(Number);return dataset(brand)?.shifts.find(s=>Number(s.id)===id);}
+    function copySelected(key="") {
+        const keys=key?[key]:[...state.selected];if(keys.length!==1)throw new Error("Select one shift to copy.");
+        const s=findShift(keys[0]);if(!s)throw new Error("The shift is no longer in this draft.");
+        state.clipboard={brand:s.brand_id,shift:clone(s)};notice("Shift copied. Focus a day cell and paste, or choose Paste from its context menu.");
+    }
+    function placeShift(source,cell,copy=true) {
+        if(!source)throw new Error("Copy a shift first.");
+        const current=findShift(source.brand+":"+source.shift.id);
+        if(!current||signature(current)!==signature(source.shift))throw new Error("The copied shift changed. Copy it again.");
+        if(Number(cell.brand)&&Number(cell.brand)!==source.brand)throw new Error("Move or copy within the same kitchen. Use a transfer segment for work at another location.");
+        const p=shiftPayload(source.shift),oldDay=local(source.shift.starts_at).slice(0,10),day=cell.date;
+        const delta=Math.round((Date.parse(day)-Date.parse(oldDay))/86400000);
+        p.id=copy?0:source.shift.id;if(state.group==="employee")p.staff_id=Number(cell.staff)||0;
+        if(state.group==="job"&&cell.job!==p.role_id)throw new Error("Use Edit shift to change the job before moving it to another job row.");
+        p.segments=p.segments.map(g=>({...g,start_local:addDays(g.start_local.slice(0,10),delta)+g.start_local.slice(10),end_local:addDays(g.end_local.slice(0,10),delta)+g.end_local.slice(10),start_offset:delta?"":g.start_offset,end_offset:delta?"":g.end_offset}));
+        const person=dataset(source.brand).staff.find(s=>Number(s.id)===p.staff_id)?.name||"Open shift";
+        dialog(copy?"Paste shift":"Move shift",`<p>${copy?"Copy":"Move"} ${esc(time(source.shift.starts_at))}–${esc(time(source.shift.ends_at))} to ${esc(labelDay(day))}, ${esc(person)}?</p><p>The change stays pending until Save.</p>`,()=>stageChange(()=>stageShift(source.brand,p)));
+        $("wfForm").querySelector("[type=submit]").textContent="Apply";
+    }
+    function editSelected() {
+        const keys=[...state.selected],brands=[...new Set(keys.map(k=>Number(k.split(":")[0])))];
+        if(!keys.length||brands.length!==1)throw new Error("Select shifts from one kitchen to multi-edit.");
+        dialog("Multi-edit selected shifts",`<p>${keys.length} shifts. Only checked fields change.</p><label><input type="checkbox" name="fields" value="label"> Change label<input name="label" maxlength="80"></label><label><input type="checkbox" name="fields" value="role_id"> Change job${roleSelect()}</label><label><input type="checkbox" name="fields" value="comments"> Replace comments<textarea name="comments" maxlength="2000"></textarea></label>`,f=>stageChange(()=>stageBulk(brands[0],{mode:"edit",ids:keys.map(k=>Number(k.split(":")[1])),fields:f.getAll("fields"),label:f.get("label"),role_id:Number(f.get("role_id")),comments:f.get("comments")})));
+    }
+    function plannerCommand(cmd,b) {
+        const brand=Number(b.dataset.brand),id=Number(b.dataset.id);
+        root.querySelectorAll(".wf-menu[open]").forEach(m=>m.open=false);
+        if(cmd==="saveDraft")saveDraft().catch(err=>notice(err.message,true));
+        else if(cmd==="dailyMetrics"){state.metrics=!state.metrics;render();}
+        else if(cmd==="refresh")discardThen("Refresh schedule",()=>load());
+        else if(cmd==="display")displayDialog();
+        else if(cmd==="columns")columnsDialog();
+        else if(cmd==="columnUp"||cmd==="columnDown") {const row=b.closest(".wf-column-option"),parent=row.parentElement;if(cmd==="columnUp"&&row.previousElementSibling)parent.insertBefore(row,row.previousElementSibling);if(cmd==="columnDown"&&row.nextElementSibling)parent.insertBefore(row.nextElementSibling,row);}
+        else if(cmd==="toggleLayout"){state.layout=state.layout==="gantt"?"table":"gantt";rememberView();render();}
+        else if(cmd==="zoom"){state.zoom=b.dataset.value;rememberView();render();}
+        else if(cmd==="sort"){state.sort=state.sort==="asc"?"desc":"asc";rememberView();render();}
+        else if(cmd==="toggleOpen"){state.openExpanded=!state.openExpanded;render();}
+        else if(cmd==="dock"){state.dock=state.dock===b.dataset.value?"":b.dataset.value;render();}
+        else if(cmd==="expandDock"){state.dockExpanded=!state.dockExpanded;render();}
+        else if(cmd==="closeDock"){state.dock="";render();}
+        else if(cmd==="undo"){if(state.history.length){state.redo.push(snapshot());restoreSnapshot(state.history.pop());render();}}
+        else if(cmd==="redo"){if(state.redo.length){state.history.push(snapshot());restoreSnapshot(state.redo.pop());render();}}
+        else if(cmd==="focusDay"){state.day=b.dataset.date;state.mode="day";render();}
+        else if(cmd==="previousDay"||cmd==="nextDay"){const day=addDays(state.day,cmd==="previousDay"?-1:1);if(monday(day)===$("wfWeek").value){state.day=day;render();}}
+        else if(cmd==="cellAdd"){if(brand)shiftEditor(brand,0,b.dataset.date,Number(b.dataset.staff),Number(b.dataset.job));else pickKitchen("Choose kitchen",k=>shiftEditor(k,0,b.dataset.date,Number(b.dataset.staff)));}
+        else if(cmd==="copySelected")copySelected(b.dataset.key||"");
+        else if(cmd==="pasteCell")placeShift(state.clipboard,state.focusCell,true);
+        else if(cmd==="editSelected")editSelected();
+        else if(cmd==="deleteSelected"){bulk();const form=$("wfForm");if(form)form.elements.mode.value="delete";}
+        else if(cmd==="posting"){requireSaved();pickKitchen("Manage posting",postingDialog);}
+        else if(cmd==="templates"){requireSaved();pickKitchen("Shift templates",templatesDialog);}
+        else if(cmd==="deleteTemplate"){requireSaved();dialog("Remove template","<p>Remove this template? Its definition remains in the audit history.</p>",()=>mutate(brand,{action:"remove_template",id}));}
+        else if(cmd==="hours"){dialog("Hours of operation",state.datasets.map(d=>`<h3>${esc(kitchen(d.brand_id).name)}</h3>${Array.from({length:7},(_,i)=>{const day=addDays(d.week,i),f=d.forecasts.find(f=>f.day===day);return `<p>${esc(labelDay(day))}: ${f?.opens_at?esc(f.opens_at.slice(0,5)+" – "+(f.closes_at||"").slice(0,5)):"Not entered"}</p>`;}).join("")}`).join(""),()=>$("wfDialog").close());$("wfForm").querySelector("[type=submit]").textContent="Done";}
+        else if(cmd==="showRequest"){state.tab="requests";$("wfDialog").close();render();}
+        else return false;
+        return true;
+    }
+    function cellData(cell){return {date:cell.dataset.cellDate,staff:Number(cell.dataset.cellStaff),brand:Number(cell.dataset.cellBrand),job:Number(cell.dataset.cellJob)};}
+    function installPlannerEvents() {
+        root.addEventListener("focusin",e=>{const cell=e.target.closest("[data-cell-date]");if(cell)state.focusCell=cellData(cell);});
+        root.addEventListener("dragstart",e=>{const el=e.target.closest("[data-shift-key]");if(!el||state.snapshot!=="draft"||state.busy)return;e.dataTransfer.setData("text/plain",el.dataset.shiftKey);e.dataTransfer.effectAllowed="copyMove";const s=findShift(el.dataset.shiftKey);state.drag=s?{brand:s.brand_id,shift:clone(s)}:null;});
+        root.addEventListener("dragover",e=>{if(!state.drag)return;const cell=e.target.closest("[data-cell-date]");if(cell){e.preventDefault();e.dataTransfer.dropEffect=e.altKey?"copy":"move";cell.classList.add("wf-drop-target");}});
+        root.addEventListener("dragleave",e=>e.target.closest("[data-cell-date]")?.classList.remove("wf-drop-target"));
+        root.addEventListener("drop",e=>{const cell=e.target.closest("[data-cell-date]");if(!cell||!state.drag)return;e.preventDefault();root.querySelectorAll(".wf-drop-target").forEach(el=>el.classList.remove("wf-drop-target"));try{placeShift(state.drag,cellData(cell),e.altKey);}catch(err){notice(err.message,true);}state.drag=null;});
+        root.addEventListener("dragend",()=>{state.drag=null;root.querySelectorAll(".wf-drop-target").forEach(el=>el.classList.remove("wf-drop-target"));});
+        root.addEventListener("contextmenu",e=>{const cell=e.target.closest("[data-cell-date]"),shift=e.target.closest("[data-shift-key]");if(!cell||state.snapshot!=="draft")return;e.preventDefault();root.querySelector(".wf-context-menu")?.remove();state.focusCell=cellData(cell);const box=document.createElement("div");box.className="wf-context-menu";box.setAttribute("role","menu");if(shift){state.selected=new Set([shift.dataset.shiftKey]);const [brand,id]=shift.dataset.shiftKey.split(":");box.innerHTML=`<button type="button" data-command="edit" data-brand="${brand}" data-id="${id}">Edit shift</button><button type="button" data-command="copySelected" data-key="${shift.dataset.shiftKey}">Copy shift</button><button type="button" data-command="editSelected">Label / job / comments</button><button type="button" data-command="deleteSelected">Delete from draft</button>`;}else box.innerHTML=`<button type="button" data-command="cellAdd" data-date="${state.focusCell.date}" data-staff="${state.focusCell.staff}" data-brand="${state.focusCell.brand}" data-job="${state.focusCell.job}">Add shift</button>${state.clipboard?'<button type="button" data-command="pasteCell">Paste shift</button>':""}`;box.style.left=Math.max(8,Math.min(e.clientX,window.innerWidth-240))+"px";box.style.top=Math.max(8,Math.min(e.clientY,window.innerHeight-180))+"px";root.append(box);box.querySelector("button").focus();});
+        document.addEventListener("click",e=>{if(!e.target.closest(".wf-context-menu"))root.querySelector(".wf-context-menu")?.remove();if(!e.target.closest(".wf-menu"))root.querySelectorAll(".wf-menu[open]").forEach(m=>m.open=false);});
+        root.addEventListener("keydown",e=>{if(e.target.closest("input,textarea,select,dialog")||state.busy)return;try{if(e.key==="Escape"){root.querySelector(".wf-context-menu")?.remove();return;}if(state.snapshot!=="draft")return;const mod=e.ctrlKey||e.metaKey;if(mod&&e.key.toLowerCase()==="s"){e.preventDefault();saveDraft();}else if(mod&&e.key.toLowerCase()==="c"){e.preventDefault();copySelected();}else if(mod&&e.key.toLowerCase()==="v"&&state.focusCell){e.preventDefault();placeShift(state.clipboard,state.focusCell,true);}else if(mod&&e.key.toLowerCase()==="z"){e.preventDefault();plannerCommand(e.shiftKey?"redo":"undo",{dataset:{}});}else if(e.key==="Delete"&&state.selected.size){e.preventDefault();bulk();$("wfForm").elements.mode.value="delete";}}catch(err){notice(err.message,true);}});
+        window.addEventListener("beforeunload",e=>{if(dirtyCount()){e.preventDefault();e.returnValue="";}});
+    }
+
     async function init() {
         try {
             state.boot = await api({ action: "bootstrap" });
@@ -1083,5 +1466,7 @@
                 '<div class="wf-card">An owner should open Updates → Database update to enable dated scheduling.</div>';
         }
     }
+    restoreView();
+    installPlannerEvents();
     init();
 })();

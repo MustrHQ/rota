@@ -149,7 +149,7 @@ class RotaWorkspace
         // Read only the latest publication of each kitchen/week. Do not disclose
         // another area's employees or times in a validation response.
         $rows = $this->rows(
-            "SELECT p.brand_id,p.week_start,p.payload FROM rota_publications p JOIN (SELECT brand_id,week_start,MAX(version) AS version FROM rota_publications GROUP BY brand_id,week_start) latest ON latest.brand_id=p.brand_id AND latest.week_start=p.week_start AND latest.version=p.version WHERE p.week_start>=? AND p.week_start<=?",
+            "SELECT p.brand_id,p.week_start,p.payload FROM rota_publications p JOIN rota_weeks w ON w.brand_id=p.brand_id AND w.week_start=p.week_start AND w.published_version=p.version WHERE p.week_start>=? AND p.week_start<=?",
             [
                 (new DateTimeImmutable($start, new DateTimeZone("UTC")))
                     ->setTimezone($this->tz)
@@ -312,13 +312,15 @@ class RotaWorkspace
             ->format("Y-m-d");
         $start = rota_instant($week . "T00:00", $this->tz);
         $end = rota_instant($to . "T00:00", $this->tz);
-        $shifts = $this->shifts($brand, $week);
+        // Read the version first. A concurrent write during the rest of the
+        // fetch must leave the browser with a stale token, never a newer one.
         $state = $this->rows(
             "SELECT * FROM rota_weeks WHERE brand_id=? AND week_start=?",
             [$brand, $week],
         );
+        $shifts = $this->shifts($brand, $week);
         $pub = $this->rows(
-            "SELECT payload,version,posted_at FROM rota_publications WHERE brand_id=? AND week_start=? ORDER BY version DESC LIMIT 1",
+            "SELECT p.payload,p.version,p.posted_at FROM rota_publications p JOIN rota_weeks w ON w.brand_id=p.brand_id AND w.week_start=p.week_start AND w.published_version=p.version WHERE p.brand_id=? AND p.week_start=? LIMIT 1",
             [$brand, $week],
         );
         $staff = $this->rows(
@@ -358,6 +360,10 @@ class RotaWorkspace
             "shifts" => $shifts,
             "published" => $pub ? json_decode($pub[0]["payload"], true) : [],
             "posted_at" => $pub[0]["posted_at"] ?? null,
+            "publications" => $this->rows(
+                "SELECT version,posted_at FROM rota_publications WHERE brand_id=? AND week_start=? ORDER BY version DESC LIMIT 20",
+                [$brand, $week],
+            ),
             "staff" => $staff,
             "requests" => $requests,
             "availability" => $availability,
@@ -466,10 +472,16 @@ class RotaWorkspace
     public function mutate(array $p): array
     {
         $action = (string) ($p["action"] ?? "");
+        if ($action === "save_workspace") {
+            return $this->saveWorkspace($p);
+        }
         $brand = (int) ($p["brand_id"] ?? 0);
         $week = rota_week((string) ($p["week"] ?? ""));
         $this->scope($brand);
-        $this->pdo->beginTransaction();
+        $ownsTransaction = !$this->pdo->inTransaction();
+        if ($ownsTransaction) {
+            $this->pdo->beginTransaction();
+        }
         try {
             $state = $this->weekLock(
                 $brand,
@@ -541,7 +553,7 @@ class RotaWorkspace
                 if (
                     !in_array(
                         $mode,
-                        ["delete", "assign", "unassign", "copy", "swap"],
+                        ["delete", "assign", "unassign", "copy", "swap", "edit"],
                         true,
                     )
                 ) {
@@ -590,6 +602,15 @@ class RotaWorkspace
                         continue;
                     }
                     $d = $this->editable($r);
+                    if ($mode === "edit") {
+                        $fields = $p["fields"] ?? [];
+                        if (!is_array($fields) || !$fields || array_diff($fields, ["label", "comments", "role_id"])) {
+                            throw new InvalidArgumentException("Choose label, comments or job fields to edit.");
+                        }
+                        foreach ($fields as $field) {
+                            $d[$field] = $p[$field] ?? "";
+                        }
+                    }
                     $d["staff_id"] =
                         $mode === "unassign"
                             ? 0
@@ -659,7 +680,7 @@ class RotaWorkspace
                         "This version is already posted.",
                     );
                 }
-                if (empty($p["confirmed"])) {
+                if (!in_array($p["confirmed"] ?? null, [true, 1, "1"], true)) {
                     throw new InvalidArgumentException(
                         "Confirm the publication preview.",
                     );
@@ -706,11 +727,27 @@ class RotaWorkspace
                     "version" => $state["version"],
                     "shift_count" => count($shifts),
                 ]);
-                $this->pdo->commit();
+                if ($ownsTransaction) {
+                    $this->pdo->commit();
+                }
                 return [
                     "message" =>
                         "Schedule posted. The saved posted snapshot is available in Posted view. No external notifications were sent.",
                 ];
+            } elseif ($action === "unpublish") {
+                if (!in_array($p["confirmed"] ?? null, [true, 1, "1"], true) || $state["published_version"] === null) {
+                    throw new InvalidArgumentException("Review a posted schedule before withdrawing it.");
+                }
+                $this->run("UPDATE rota_weeks SET published_version=NULL,published_at=NULL WHERE brand_id=? AND week_start=?", [$brand, $week]);
+                $this->audit($brand, "unpublish_week", null, ["week" => $week, "version" => $state["published_version"]], null);
+            } elseif ($action === "remove_template") {
+                $id = (int) ($p["id"] ?? 0);
+                $old = $this->rows("SELECT * FROM rota_templates WHERE id=? AND brand_id=?", [$id, $brand])[0] ?? null;
+                if (!$old) {
+                    throw new DomainException("Template not found in this kitchen.");
+                }
+                $this->run("DELETE FROM rota_templates WHERE id=? AND brand_id=?", [$id, $brand]);
+                $this->audit($brand, "remove_template", $id, $old, null);
             } elseif ($action === "import_pattern") {
                 if ($this->shifts($brand, $week)) {
                     throw new InvalidArgumentException(
@@ -1098,11 +1135,90 @@ class RotaWorkspace
                 throw new InvalidArgumentException("Unknown action.");
             }
             $this->bump($brand, $week);
-            $this->pdo->commit();
+            if ($ownsTransaction) {
+                $this->pdo->commit();
+            }
             return [
                 "message" =>
                     "Saved. Schedule edits remain drafts until posted.",
             ];
+        } catch (Throwable $e) {
+            if ($ownsTransaction && $this->pdo->inTransaction()) {
+                $this->pdo->rollBack();
+            }
+            throw $e;
+        }
+    }
+    /** Save all pending kitchen edits in one transaction, retaining published snapshots. */
+    private function saveWorkspace(array $p): array
+    {
+        $batches = $p["batches"] ?? null;
+        if (!is_array($batches) || !$batches || count($batches) > 50) {
+            throw new InvalidArgumentException("Save between 1 and 50 kitchens at a time.");
+        }
+        $seen = [];
+        $count = 0;
+        foreach ($batches as &$batch) {
+            if (!is_array($batch) || !is_array($batch["changes"] ?? null) || !$batch["changes"]) {
+                throw new InvalidArgumentException("Every kitchen needs a list of changes.");
+            }
+            $batch["brand_id"] = (int) ($batch["brand_id"] ?? 0);
+            $batch["week"] = rota_week((string) ($batch["week"] ?? ""));
+            $batch["version"] = (int) ($batch["version"] ?? -1);
+            $this->scope($batch["brand_id"]);
+            $key = $batch["brand_id"] . ":" . $batch["week"];
+            if (isset($seen[$key])) {
+                throw new InvalidArgumentException("Each kitchen/week must appear once.");
+            }
+            $seen[$key] = true;
+            foreach ($batch["changes"] as $change) {
+                if (!is_array($change) || !in_array($change["action"] ?? "", ["save_shift", "bulk"], true)) {
+                    throw new InvalidArgumentException("Workspace saves accept shift changes only.");
+                }
+                if (($change["action"] ?? "") === "bulk" && !in_array($change["mode"] ?? "", ["delete", "unassign"], true)) {
+                    throw new InvalidArgumentException("Save assignments using the reviewed shift values.");
+                }
+                if ((int) ($change["repeat_days"] ?? 1) !== 1) {
+                    throw new InvalidArgumentException("Repeated shifts must be expanded before saving.");
+                }
+                if ($change["action"] === "bulk" && !is_array($change["ids"] ?? null)) {
+                    throw new InvalidArgumentException("Choose shifts for this bulk change.");
+                }
+                $count += $change["action"] === "bulk" ? count($change["ids"]) : 1;
+            }
+        }
+        unset($batch);
+        if ($count > 300) {
+            throw new InvalidArgumentException("Save at most 300 shift operations at once.");
+        }
+        usort($batches, function ($a, $b) {
+            return [$a["brand_id"], $a["week"]] <=> [$b["brand_id"], $b["week"]];
+        });
+        $this->pdo->beginTransaction();
+        try {
+            foreach ($batches as $batch) {
+                $this->weekLock($batch["brand_id"], $batch["week"], $batch["version"]);
+            }
+            // Clear changed assignments across every kitchen before validating replacements.
+            // This permits a reviewed swap without temporarily double-booking an employee.
+            foreach (["bulk", "save_shift"] as $phase) {
+                foreach ($batches as &$batch) {
+                    foreach ($batch["changes"] as $change) {
+                        if ($change["action"] !== $phase) {
+                            continue;
+                        }
+                        $this->mutate(array_merge($change, [
+                            "brand_id" => $batch["brand_id"],
+                            "week" => $batch["week"],
+                            "version" => $batch["version"],
+                        ]));
+                        $batch["version"]++;
+                    }
+                }
+                unset($batch);
+            }
+            $this->pdo->commit();
+            return ["message" => "Saved all draft changes. Posted schedules are unchanged."];
         } catch (Throwable $e) {
             if ($this->pdo->inTransaction()) {
                 $this->pdo->rollBack();

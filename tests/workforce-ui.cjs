@@ -87,6 +87,12 @@ const base = {
     audit: [],
     actuals: [],
 };
+// The fixture is independent of the current calendar week.
+w.Date=class extends Date {
+    constructor(...args){super(...(args.length?args:["2026-12-16T11:00:00Z"]));}
+};
+base.shifts.push({...structuredClone(base.shifts[0]),id:2,staff_id:null,staff_name:null});
+let refuseSave=false;
 w.fetch = async (url, opt) => {
     const p =
         opt.method === "POST"
@@ -95,6 +101,8 @@ w.fetch = async (url, opt) => {
                   new URL(url, "http://localhost/admin/").searchParams,
               );
     calls.push(p);
+    if(p.action==="save_workspace"&&refuseSave)
+        return {ok:false,json:async()=>({error:"Another manager changed this week."})};
     const payload =
         p.action === "bootstrap"
             ? {
@@ -137,37 +145,124 @@ const click = (selector, scope = w.document) => {
     $("wfGroup").value = "job";
     $("wfGroup").dispatchEvent(new w.Event("change", { bubbles: true }));
     assert.match($("wfContent").textContent, /Cook/);
-    $("wfMode").value = "day";
-    $("wfMode").dispatchEvent(new w.Event("change", { bubbles: true }));
-    assert($("wfDay"));
-    $("wfMode").value = "week";
-    $("wfMode").dispatchEvent(new w.Event("change", { bubbles: true }));
-    click('[data-command="add"]');
-    assert($("wfDialog").open);
+    const choose = (id,value) => {
+        $(id).value=value;
+        $(id).dispatchEvent(new w.Event("change",{bubbles:true}));
+    };
+    const command = cmd=>click(`[data-command="${cmd}"]`);
+    const submit = async () => {
+        $("wfForm").dispatchEvent(new w.Event("submit",{bubbles:true,cancelable:true}));
+        await wait();
+    };
+    const posts=()=>calls.filter(p=>p.csrf);
+    const hasPending=()=>!w.document.querySelector('[data-command="saveDraft"]').disabled;
+    assert.equal(w.document.querySelectorAll(".wf-location-row").length,1);
+    assert.equal(w.document.querySelectorAll(".wf-hour-ruler span").length,42);
+    const stacked=w.document.querySelectorAll('.wf-cell[data-cell-date="2026-12-14"] .wf-shift');
+    assert.equal(stacked.length,2);
+    assert.notEqual(stacked[0].style.top,stacked[1].style.top);
+    click('[data-select="1:1"]');
+    command("copySelected");
+    const target=w.document.querySelector('[data-cell-date="2026-12-15"]');
+    target.focus();
+    target.dispatchEvent(new w.KeyboardEvent("keydown",{key:"v",ctrlKey:true,bubbles:true}));
+    assert.match($("wfForm").textContent,/Alex Example/);
+    await submit();
+    assert.equal(hasPending(),true);
+    command("undo");
+    assert.equal(hasPending(),false);
+    choose("wfGroup","employee");
+    choose("wfMode","day");
+    command("dailyMetrics");
+    assert.equal(w.document.querySelectorAll(".wf-metric-row").length,3);
+    assert.equal(w.document.querySelectorAll(".wf-hour-ruler span").length,24);
+    assert.equal(w.document.querySelectorAll(".wf-metric-track .short").length,8);
+    choose("wfInterval","15");
+    assert.equal(w.document.querySelectorAll(".wf-hour-ruler span").length,96);
+    assert.equal(w.document.querySelectorAll(".wf-metric-track .short").length,32);
+    choose("wfDay","2026-12-16");
+    command("add");
+    assert.equal($("wfForm").querySelector("[name=start_local]").value,"2026-12-16T09:00");
+    command("close");
+    choose("wfMode","week");
+    for (const dock of ["coverage","indicators","audit","rules","absence"]) {
+        click(`[data-command="dock"][data-value="${dock}"]`);
+        assert.match($("wfDockPanel").textContent,/All loaded kitchens/);
+    }
+    command("closeDock");
+    command("toggleLayout");
+    assert.equal(w.document.querySelector(".wf-gantt"),null);
+    command("toggleLayout");
+    choose("wfSnapshot","posted");
+    assert.equal(w.document.querySelector('[data-command="add"]').disabled,true);
+    choose("wfSnapshot","draft");
+    click('[data-cell-staff="2"][data-cell-date="2026-12-19"] .wf-add');
     const f = $("wfForm");
-    assert.equal(f.querySelectorAll(".wf-segment").length, 1);
-    f.querySelector("[name=staff_id]").value = "2";
-    f.dispatchEvent(new w.Event("submit", { bubbles: true, cancelable: true }));
+    assert.equal(f.elements.staff_id.value,"2");
+    assert.equal(f.querySelectorAll(".wf-segment").length,1);
+    f.querySelector(".wf-break-time").value="12:00";
+    command("splitBreak");
+    assert.equal(f.querySelectorAll(".wf-segment").length,3);
+    assert.match($("wfSpan").textContent,/08:00.*Paid 07:30.*Break 00:30/);
+    command("close");
+    assert.equal(hasPending(),false);
+    assert.equal(posts().length,0);
+    command("add");
+    $("wfForm").elements.staff_id.value="2";
+    $("wfForm").querySelector(".wf-break-time").value="12:00";
+    command("splitBreak");
+    await submit();
+    assert.equal($("wfDialog").open,false,$("dialogError").textContent);
+    assert.equal(hasPending(),true);
+    assert.equal(posts().length,0);
+    command("undo");
+    assert.equal(hasPending(),false);
+    command("redo");
+    assert.equal(hasPending(),true);
+    command("publish");
+    assert.equal($("wfDialog").open,false);
+    assert.equal(posts().length,0);
+    command("refresh");
+    assert.match($("wfForm").textContent,/Discard/);
+    command("close");
+    assert.equal(hasPending(),true);
+    refuseSave=true;
+    command("saveDraft");
     await wait();
-    const save = calls.find((p) => p.action === "save_shift");
-    assert(save);
-    assert.equal(save.staff_id, 2);
-    assert.equal(save.brand_id, 1);
-    assert.equal(save.version, 1);
-    assert.equal(save.csrf, "test");
-    assert.equal(save.segments.length, 1);
-    assert.equal($("wfDialog").open, false);
-    click('[data-command="publish"]');
-    assert.match($("wfForm").textContent, /No|not connected/);
-    $("wfForm").querySelector("[name=confirmed]").checked = true;
-    $("wfForm").dispatchEvent(
-        new w.Event("submit", { bubbles: true, cancelable: true }),
-    );
+    assert.match($("wfNotice").textContent,/pending changes/);
+    assert.equal(hasPending(),true);
+    refuseSave=false;
+    command("saveDraft");
     await wait();
-    assert(calls.find((p) => p.action === "publish" && p.confirmed === "1"));
+    const save=posts().at(-1);
+    assert.equal(save.action,"save_workspace");
+    assert.equal(save.csrf,"test");
+    assert.equal(save.batches.length,1);
+    const batch=save.batches[0];
+    assert.equal(batch.brand_id,1);
+    assert.equal(batch.version,1);
+    assert.equal(batch.changes.length,1);
+    assert.equal(batch.changes[0].staff_id,2);
+    assert.deepEqual(batch.changes[0].segments.map(s=>s.type),["regular","break","regular"]);
+    assert.equal(batch.changes[0].segments[1].start_local,"2026-12-14T12:00");
+    assert.equal(hasPending(),false);
+    command("publish");
+    assert.match($("wfForm").textContent,/No|not connected/);
+    $("wfForm").querySelector("[name=confirmed]").checked=true;
+    await submit();
+    assert(calls.find(p=>p.action==="publish"&&p.confirmed==="1"));
+    for (const [week,sunday,ticks] of [["2026-03-23","2026-03-29",23],["2026-10-19","2026-10-25",25]]) {
+        $("wfWeek").value=week;
+        $("wfFilters").dispatchEvent(new w.Event("submit",{bubbles:true,cancelable:true}));
+        await wait();
+        choose("wfMode","day");
+        choose("wfInterval","60");
+        choose("wfDay",sunday);
+        assert.equal(w.document.querySelectorAll(".wf-hour-ruler span").length,ticks);
+    }
     assert.equal(errors.length, 0, String(errors));
     console.log(
-        "PASS DOM workflows: default area, six tabs, grouping, daily timeline, shift form payload, publication review",
+        "PASS DOM workflows: area, tabs, stacked bars, grouped paste, metrics, clock changes, shift cancellation, breaks, undo/redo, failed draft retention and reviewed posting",
     );
 })()
     .catch((e) => {

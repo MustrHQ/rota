@@ -451,6 +451,72 @@ ok(
     (int) $pdo->query("SELECT COUNT(*) FROM rota_audit")->fetchColumn() > 10,
     "mutations recorded in audit",
 );
+// Synthetic schedules in their own week. The workspace may save drafts only.
+$week = "2027-01-04";
+$draft = [
+    "action" => "save_shift", "staff_id" => 1, "role_id" => 1,
+    "label" => "Example", "comments" => "",
+    "segments" => [
+        $segment($week . "T09:00", $week . "T12:00"),
+        $segment($week . "T12:00", $week . "T12:30", "break"),
+        $segment($week . "T12:30", $week . "T17:00"),
+    ],
+];
+$batch = function ($brand, $version, $changes) use ($week) {
+    return ["brand_id" => $brand, "week" => $week, "version" => $version, "changes" => $changes];
+};
+$workspace = function ($actor, ...$batches) {
+    return $actor->mutate(["action" => "save_workspace", "batches" => $batches]);
+};
+$one = $batch(1, 0, [$draft]);
+$two = $batch(2, 0, [$draft]);
+fails(function () use ($workspace, $app, $one, $two) {
+    $workspace($app, $one, $two);
+}, "workspace denies a kitchen outside the assigned area");
+fails(function () use ($workspace, $owner, $one) {
+    $workspace($owner, $one, $one);
+}, "workspace rejects duplicated kitchen/week batches");
+fails(function () use ($workspace, $app, $batch) {
+    $workspace($app, $batch(1, 0, [["action" => "publish", "confirmed" => 1]]));
+}, "workspace never posts a draft");
+fails(function () use ($workspace, $owner, $one, $two) {
+    $workspace($owner, $one, $two);
+}, "overlap in second kitchen aborts the entire workspace");
+$afterFailure = $app->data(1, $week);
+ok(!$afterFailure["shifts"] && !$afterFailure["version"] && !$pdo->inTransaction(), "rollback leaves no shift or version increment");
+$open = array_merge($draft, ["staff_id" => 0]);
+$workspace($owner, $batch(2, 0, [$open]), $one);
+$saved = $app->data(1, $week);
+ok($saved["version"] === 1 && count($saved["shifts"]) === 1 && !$saved["published"], "workspace saves without posting");
+ok($saved["shifts"][0]["paid_minutes"] == 450, "workspace persists break and paid time");
+ok($owner->data(2, $week)["version"] === 1, "multi-kitchen save commits together");
+fails(function () use ($workspace, $owner, $batch, $open, $two) {
+    $workspace($owner, $batch(1, 1, [$open]), $two);
+}, "stale second kitchen blocks a workspace save");
+ok($app->data(1, $week)["version"] === 1, "stale save leaves first week untouched");
+$publication = ["action" => "publish", "confirmed" => 1, "week" => $week, "brand_id" => 1, "version" => 1];
+$app->mutate($publication);
+$sid = $saved["shifts"][0]["id"];
+$clear = ["action" => "bulk", "mode" => "unassign", "ids" => [$sid]];
+$replacement = array_merge($draft, ["id" => $sid, "staff_id" => 2, "label" => "Second"]);
+$workspace($app, $batch(1, 1, [$clear, $replacement]));
+$edited = $app->data(1, $week);
+ok($edited["shifts"][0]["staff_id"] == 2 && $edited["published"][0]["staff_id"] == 1, "reassignment preserves frozen publication");
+$invalid = array_merge($replacement, ["staff_id" => 999999]);
+fails(function () use ($workspace, $app, $batch, $edited, $clear, $invalid) {
+    $workspace($app, $batch(1, $edited["version"], [$clear, $invalid]));
+}, "invalid replacement rejected after temporary unassignment");
+ok($app->data(1, $week)["shifts"][0]["staff_id"] == 2, "failed replacement restores the employee");
+$withdrawal = array_merge($publication, ["action" => "unpublish", "version" => $edited["version"]]);
+fails(function () use ($app, $withdrawal) {
+    $app->mutate(array_merge($withdrawal, ["confirmed" => 0]));
+}, "withdrawal requires review");
+$app->mutate($withdrawal);
+$withdrawn = $app->data(1, $week);
+ok(!$withdrawn["published"] && $withdrawn["published_version"] === null && count($withdrawn["publications"]) === 1, "withdrawal retains history and removes the active snapshot");
+ok($withdrawn["version"] > $edited["version"] && count($withdrawn["shifts"]) === 1, "withdrawal retains draft with new version");
+$app->mutate(array_merge($publication, ["version" => $withdrawn["version"]]));
+ok(count($app->data(1, $week)["publications"]) === 2, "reposting adds a separate publication");
 $pdo->exec("DELETE FROM rota_account_areas WHERE admin_id=2");
 $revoked = new RotaWorkspace($pdo, 2, $tz);
 fails(function () use ($revoked) {

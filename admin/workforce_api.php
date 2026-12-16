@@ -16,7 +16,7 @@ try {
             );
         }
     } elseif ($_SERVER["REQUEST_METHOD"] === "POST") {
-        if ((int) ($_SERVER["CONTENT_LENGTH"] ?? 0) > 100000) {
+        if ((int) ($_SERVER["CONTENT_LENGTH"] ?? 0) > 500000) {
             throw new InvalidArgumentException("Request is too large.");
         }
         $p = json_decode(

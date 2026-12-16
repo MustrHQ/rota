@@ -286,7 +286,7 @@ function admin_header(string $title, string $active = '', string $subtitle = '')
         $groups = ['Scheduling' => ['workforce' => ['Area scheduling', 'workforce.php']]];
     }
     admin_head($title);
-    echo '<body class="admin has-side">';
+    echo '<body class="admin has-side' . ($active === 'workforce.php' ? ' workforce-page' : '') . '">';
     echo '<input type="checkbox" id="navtog" class="navtog-input">';
     echo '<aside class="side">';
     echo '<a class="side-brand" href="index.php"><img src="../assets/logo-light.svg' . asset_v('logo-light.svg') . '" alt="' . e(APP_NAME) . '"></a>';
@@ -308,6 +308,9 @@ function admin_header(string $title, string $active = '', string $subtitle = '')
     echo '<label class="scrim" for="navtog"></label>';
     echo '<main class="main"><header class="topbar">';
     echo '<label class="burger" for="navtog" aria-label="Menu">' . admin_icon('menu') . '</label>';
+    if ($active === 'workforce.php') {
+        echo '<a class="wf-header-brand" href="index.php"><img src="../assets/logo-light.svg' . asset_v('logo-light.svg') . '" alt="' . e(APP_NAME) . '"></a>';
+    }
     echo '<div class="topbar-title"><h1>' . e($title) . '</h1>'
        . ($subtitle !== '' ? '<p class="sub">' . e($subtitle) . '</p>' : '') . '</div>';
     echo '</header>';

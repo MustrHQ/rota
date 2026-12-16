@@ -25,6 +25,14 @@ Choose an area, kitchen scope and week. Group by employee, job or kitchen. Use t
 
 Use **Add shift** or a day-cell plus button. Choose an employee or leave the shift open, set a job, label and comments, and enter consecutive regular/break/transfer segments. Breaks are unpaid. Transfers require access to the destination kitchen and employee/job eligibility there. Repeat a shift across consecutive days within the same selected week. If any repeated shift is invalid, the whole save rolls back.
 
+Use **Insert a break** in a work segment to choose its start and length. The editor splits that segment into work, break and work, and shows the full span and paid time separately. You can insert additional segments before or after the current one.
+
+**Apply to draft** stages shift edits in the current browser tab. Cancel closes an editor without adding its contents. Undo and Redo cover up to 30 local steps. Save writes pending shifts as a single transaction, without posting. A failed save keeps the edits available for review. Refresh or changing scope prompts before discarding them. Templates, availability, demand, imported patterns and time-off actions have their own saves and must wait until staged shifts have been saved or discarded.
+
+Open a date heading to see one day. Show metrics divides it into 60-minute or 15-minute periods in the application time zone. The three rows show peak demand, minimum assigned headcount and the largest simultaneous shortfall. These extrema can occur at different times. Breaks and open shifts are excluded. Job-specific requirements count towards the all-job target in their kitchen. With overlapping targets for the same job, the highest target applies. A dash means no target was entered. The calculations cover the loaded schedules, including transfers present in them. They do not infer demand from sales or calculate earned hours.
+
+The grid search limits visible rows and selection. Bottom panels cover all loaded kitchens. Rule warnings reflect the most recently saved draft. The schedule continues to use Monday-based week keys, including for existing postings.
+
 Record breaks explicitly. This release does not calculate break placement from an automatic policy. The break warning is an operational reminder and is not a legal compliance determination.
 
 For an autumn clock-change time that occurs twice, choose the explicit UTC offset. Spring clock-gap times are rejected. The server stores UTC instants, and the configured app time zone controls display and local dates.
@@ -37,11 +45,13 @@ To save the form as a reusable template instead of creating a shift, enter a tem
 
 ### Bulk actions
 
-Select shifts and choose assignment, unassignment, copy later in the week, swap two assignments or delete from draft. Each batch applies to one kitchen/week and is transactional. Cross-kitchen edits use separate reviewed batches. A stale week version is rejected rather than overwriting another manager's work.
+Select shifts and choose assignment, unassignment, copy later in the week, swap two assignments or delete from draft. One selection can include up to 100 shifts at one kitchen. Use Quick actions to update selected labels, jobs or comments. Drag a shift to review a move, or hold Alt to copy it. Copy and paste also work from the grid context menu. Job and kitchen rows preserve assignments. A move to another kitchen requires a separately reviewed transfer. Save can commit pending changes across up to 50 kitchen weeks and 300 operations in one transaction. A stale version invalidates the entire save.
 
 ### Post a schedule
 
 Draft changes do not alter the posted snapshot. **Review & post** shows the version, shift count, warning count and open shifts before explicit confirmation. The server revalidates assignments, availability, approved leave and conflicting posted schedules. A later post replaces the latest posted view, while earlier publications remain stored for audit.
+
+**Manage schedule posting** lists up to 20 recent publications for the selected kitchen and week. Withdrawing a posting requires review and preserves the draft and historic versions. Reposting creates a new version.
 
 Posting sends **no email, SMS or push notifications**. This release has no staff-facing authenticated schedule inbox. Use **Posted view → Print / PDF** to share the reviewed schedule through your normal process. CSV exports the selected draft or posted scope and protects spreadsheet formula-like text.
 
@@ -84,7 +94,7 @@ The server re-reads role and area/kitchen scope on each request. Area and kitche
 | Staff self-service, shift offers/bidding, notification delivery | Not implemented |
 | All UKG pay codes, contract/skill profiles and rule semantics | Not established or replicated |
 | UKG integrations, payroll export equivalence, full report catalogue | Not implemented |
-| Drag-and-drop scheduling and undo history UI | Not implemented |
+| Drag and drop, copy and paste, undo and redo | Local staged shifts within the selected week |
 | Full UKG feature parity | Not claimed; account-visible discovery was incomplete |
 
 ## Verification
