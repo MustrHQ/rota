@@ -86,6 +86,38 @@ async function checkLayout(page, width, height) {
     await page.click('[data-command="closeDock"]');
 }
 
+async function checkSharing(page,range) {
+    const preview=page.locator("#rota-share");
+    const paper=preview.locator(".rs-paper").first();
+    await paper.waitFor();
+    assert((await paper.textContent()).includes(range));
+    assert.equal(await paper.locator("svg path").count(),2);
+    const positions=await paper.locator("svg text").evaluateAll(items=>items.filter(el=>/^\d\d:\d\d - \d\d:\d\d/.test(el.textContent)).map(el=>{
+        const b=el.getBBox(), col=Math.floor((b.x-202)/88);
+        return [b.x,b.width,b.y,b.height,202+col*88];
+    }));
+    assert(positions.length>0);
+    for(const [x,w,y,h,edge] of positions) {
+        assert(x>=edge && x+w<edge+88 && y+h<561,"Every complete time must fit the printed day cell");
+    }
+    async function save(selector) {
+        const download=page.waitForEvent("download");
+        await preview.locator(selector).first().click();
+        return require("node:fs").readFileSync(await (await download).path());
+    }
+    const pdf=await save('[data-action="pdf"]');
+    assert(pdf.toString("ascii",0,8)==="%PDF-1.4" && pdf.includes(Buffer.from(range).toString("hex")));
+    const image=await save(".rs-page button");
+    assert.equal(image.readUInt16BE(0),0xffd8);
+    assert(image.length>25000);
+    const printed=await page.pdf({preferCSSPageSize:true,printBackground:true});
+    assert.equal(printed.toString("latin1").match(/\/Type\s*\/Page\b/g)?.length,1,"No empty printed pages");
+    await preview.locator('[data-action="zoom"]').click();
+    assert(await preview.locator(".rs-pages").evaluate(el=>el.scrollWidth>el.clientWidth));
+    await preview.locator('[data-action="zoom"]').click();
+    console.log("PASS Chrome rota sharing: bounded shift times, PDF, JPG, one printed sheet and zoom",range);
+}
+
 async function run() {
     assert(process.env.ROTA_TEST_DB?.startsWith("rota_test"), "Disposable database required");
     const browser = await chromium.launch({channel:"chrome", headless:true});
@@ -133,6 +165,14 @@ async function run() {
         await page.locator("#wfPlanTotals").waitFor();
         assert.match(await page.innerText("#wfPlanTotals"),/2 selected · 08:00/);
         await page.click('#wfForm [type="submit"]');
+        assert.match(await page.innerText("#wfSavedState"),/2 unsaved/);
+        await page.locator(".wf-menu summary").filter({hasText:"Share"}).click();
+        await page.click('[data-command="print"]');
+        await checkSharing(page,"09:00 - 13:00");
+        assert.match(await page.textContent(".rs-paper"),/Draft - unsaved/);
+        await page.selectOption("#rota-share select","2027-02-21");
+        await page.getByText("21/02/2027",{exact:true}).first().waitFor();
+        await page.click('#rota-share [data-action="back"]');
         assert.match(await page.innerText("#wfSavedState"),/2 unsaved/);
         const openPanel=name=>page.click('[data-command="dock"][data-value="'+name+'"]');
         await openPanel("coverage");
@@ -191,6 +231,13 @@ async function run() {
         await page.emulateMedia({media:"print"});
         assert(await page.isHidden("#report-manager") && await page.isVisible(".hours-sign"));
         console.log("PASS Chrome reports: employee links, periods, signature controls, phone layouts and print");
+        await page.emulateMedia({media:"screen"});
+        await page.goto(origin+"/admin/schedules.php?view=print");
+        await checkSharing(page,"09:00 - 17:00");
+        await page.fill("#rota-share input","2026-12-13");
+        await page.locator("#rota-share input").blur();
+        assert.match(await page.textContent(".rs-paper"),/13\/12\/2026/);
+        assert(await page.evaluate(()=>document.documentElement.scrollWidth<=361),"Rota preview fits phone");
         assert.deepEqual(writes, []);
         assert.deepEqual(errors, []);
         console.log("PASS Chrome: five viewport sizes, pinned employee names, daily intervals, shift drawer and cancellation without schedule writes");

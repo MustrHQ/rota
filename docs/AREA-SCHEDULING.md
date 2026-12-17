@@ -76,7 +76,14 @@ Draft changes do not alter the posted snapshot. **Review & post** shows the vers
 
 **Manage schedule posting** lists up to 20 recent publications for the selected kitchen and week. Withdrawing a posting requires review and preserves the draft and historic versions. Reposting creates a new version.
 
-Posting sends **no email, SMS or push notifications**. This release has no staff-facing authenticated schedule inbox. Use **Posted view → Print / PDF** to share the reviewed schedule through your normal process. CSV exports the selected draft or posted scope and protects spreadsheet formula-like text.
+Posting sends **no email, SMS or push notifications**. This release has no staff-facing authenticated schedule inbox. Use **Posted schedule → Share → Weekly rota** to preview the reviewed schedule before downloading. CSV exports the selected draft or posted scope and protects spreadsheet formula-like text.
+
+### Share the weekly rota
+
+- The preview shows every employee for each loaded kitchen, including open shifts, regardless of search, day selection, zoom, grouping or timeline bar width. Check the kitchen, dates and status on the preview before sharing. A draft includes local edits and is labelled as a draft. Opening a preview or downloading a file never saves or posts the schedule.
+- The preview starts on the loaded Monday. Select the Sunday-to-Saturday range to include the preceding Sunday from the previous week. This reads the same kitchens and the same draft or posted view. A missing publication stays unposted. The separate **Rota → Print / PDF / JPG** screen repeats the weekly attendance pattern, starting on Sunday by default. Select any start date there.
+- Each time range stays on one line. A **+1** marks the following day. Split shifts get separate rows. Breaks, transfers, shift labels and pay code names can appear below the main times. Current approved leave appears as **Approved leave**, including pending cancellation. Employee rates, private comments and absence reasons are excluded. The primary job uses the most frequent shift role that week. When there are no assigned shift roles, staff with more than one active role display **Multiple roles**.
+- **Download PDF** includes every page. For characters outside the standard PDF fonts, choose Save as PDF in the browser print dialog. **Download JPG** saves an individual page. The preview also supports zoom and A4 landscape printing.
 
 When moving an employee between kitchens, remove the old assignment and repost its original kitchen/week before posting an overlapping replacement elsewhere. A draft deletion alone does not remove an already posted assignment.
 
@@ -119,7 +126,7 @@ The server re-reads role and area/kitchen scope on each request. Area and kitche
 | Availability | Dated intervals and multi-segment repeats within the selected week |
 | Coverage and rule checks | Configurable operational checks implemented, with the scope limits above |
 | Forecasts and budgets | Daily figures, historical weekday sales suggestions, hourly sales, peak periods, calculated hours and basic costs |
-| Audit, CSV, print/PDF | Implemented |
+| Audit, CSV, weekly PDF, JPG and print | Implemented |
 | Break placement | Optional per shift or multi-edit, with editable threshold and duration |
 | Schedule generation | Reviewed matching of open shifts and entered demand against eligible employees. No global optimiser or automatic demand forecast. |
 | Staff self-service, shift offers/bidding, notification delivery | Not implemented |

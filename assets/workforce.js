@@ -360,7 +360,7 @@
         ${menu("Zoom","zoom", [ ["compact","Compact"],["normal","Normal"],["large","Large"]].map(([v,l])=>`<button type="button" data-command="zoom" data-value="${v}" aria-pressed="${state.zoom===v}">${l}</button>`).join(""))}
         ${menu("Tools","tools",menuAction("publish","Review &amp; post")+menuAction("posting","Manage schedule posting")+menuAction("generate","Generate schedule")+menuAction("multi","Multi-edit")+menuAction("pattern","Import weekly pattern")+menuAction("templates","Shift templates")+menuAction("hours","Hours of operation")+menuAction("catalogue","Pay codes &amp; qualifications"))}
         ${tool("undo","Undo","undo",state.history.length ? "" : "disabled")}${tool("redo","Redo","redo",state.redo.length ? "" : "disabled")}
-        </div><div class="wf-toolgroup wf-tools-end">${menu("Share","share",menuAction("csv","Export schedule CSV")+menuAction("print","Print / PDF"))}${tool("refresh","Refresh","refresh")}${tool("saveDraft",`Save${pending ? " ("+pending+")" : ""}`,"save",!pending || state.snapshot === "posted" ? "disabled" : "")}</div></div>
+        </div><div class="wf-toolgroup wf-tools-end">${menu("Share","share",menuAction("csv","Export schedule CSV")+menuAction("print","Weekly rota · PDF / JPG / Print"))}${tool("refresh","Refresh","refresh")}${tool("saveDraft",`Save${pending ? " ("+pending+")" : ""}`,"save",!pending || state.snapshot === "posted" ? "disabled" : "")}</div></div>
         <div class="wf-grid-toolbar"><label class="wf-search">Search<input id="wfSearch" aria-label="Search schedule" placeholder="Name, job, code, skill or tag" value="${esc(state.search)}"></label><button type="button" class="wf-text-button" data-command="columns">${icon("columns")} Columns</button><button type="button" class="wf-text-button" data-command="bulk">Selected actions (${state.selected.size})</button><span class="wf-period-label">${esc(labelDay($("wfWeek").value))} – ${esc(labelDay(addDays($("wfWeek").value,6)))}</span>${tool("add","Add shift","plus")}</div>`;
     }
     function rowWarnings(g) {
@@ -1918,6 +1918,100 @@
         );
         $("wfForm").querySelector("[type=submit]").textContent="Post schedule";
     }
+    // Construct a weekly employee table from the selected snapshot, never from clipped timeline bars.
+    function shareSite(datasets,start) {
+        const d=datasets[0], location=kitchen(d.brand_id);
+        const posted=state.snapshot==="posted";
+        const people=new Map(), roles=new Map(state.boot.roles.map(r=>[Number(r.id),r.name]));
+        const dates=Array.from({length:7},(_,i)=>addDays(start,i));
+        function person(id,name) {
+            const key=Number(id)||0;
+            if(!people.has(key)) people.set(key,{
+                id:key,name:key ? name||`Staff #${key}` : "Open shifts",job:"",
+                cells:dates.map(()=>[]),jobs:new Map()
+            });
+            return people.get(key);
+        }
+        for(const s of d.staff) person(s.id,s.name).job=s.default_job||"";
+        const entries=datasets.flatMap(part=>posted?part.published:part.shifts)
+            .sort((a,b)=>a.starts_at.localeCompare(b.starts_at));
+        const span=(a,b)=>{
+            const from=local(a), to=local(b);
+            const nights=(Date.parse(to.slice(0,10))-Date.parse(from.slice(0,10)))/86400000;
+            return `${from.slice(11)} - ${to.slice(11)}${nights>0?" +"+nights:""}`;
+        };
+        for(const shift of entries) {
+            const col=dates.indexOf(local(shift.starts_at).slice(0,10));
+            if(col<0) continue;
+            const p=person(shift.staff_id,shift.staff_name);
+            const role=shift.job||roles.get(Number(shift.role_id))||"";
+            if(role) p.jobs.set(role,(p.jobs.get(role)||0)+1);
+            p.cells[col].push({shift,role});
+        }
+        // Include approved absences without publishing request notes, reasons or pending requests.
+        const seen=new Set();
+        for(const part of datasets) for(const request of part.requests) {
+            if(!["approved","cancel_submitted"].includes(request.status)) continue;
+            dates.forEach((date,col)=>{
+                if(date<request.starts_on||date>request.ends_on) return;
+                const key=request.staff_id+":"+date;
+                if(seen.has(key)) return;
+                seen.add(key);
+                person(request.staff_id,request.staff_name).cells[col].push({leave:true});
+            });
+        }
+        for(const p of people.values()) {
+            p.job=p.id ? [...p.jobs].sort((a,b)=>b[1]-a[1])[0]?.[0]||p.job : "";
+            p.cells=p.cells.map(cell=>cell.map(({shift,role,leave})=>{
+                if(leave) return [{label:"Approved leave"}];
+                const lines=[{time:span(shift.starts_at,shift.ends_at)}];
+                if(role && role!==p.job) lines.push({label:role});
+                if(shift.label && shift.label!==role) lines.push({label:shift.label});
+                for(const segment of shift.segments) {
+                    let title="";
+                    if(segment.type==="transfer") title=[kitchen(segment.brand_id)?.name||"Transfer",roles.get(Number(segment.role_id))].filter(Boolean).join(" / ");
+                    if(segment.type==="paycode") title=segment.code_name||segment.short_name||"Pay code";
+                    if(segment.type==="break") title="Break";
+                    if(!title) continue;
+                    lines.push({label:title});
+                    if(segment.start!==shift.starts_at||segment.end!==shift.ends_at) {
+                        if(local(segment.start).slice(0,10)!==local(shift.starts_at).slice(0,10)) lines.push({label:"Next day"});
+                        lines.push({time:span(segment.start,segment.end)});
+                    }
+                }
+                return lines;
+            }));
+        }
+        const site=[location.area,location.name,"All departments"].filter(Boolean);
+        if(posted && datasets.some(part=>part.published_version==null)) {
+            site.push(datasets.every(part=>part.published_version==null)?"No posted schedule":"Partial week - some dates unposted");
+        }
+        return {
+            name:site.join(" / "),
+            people:[...people.values()].sort((a,b)=>Number(!a.id)-Number(!b.id)||a.name.localeCompare(b.name,"en",{numeric:true}))
+        };
+    }
+
+    function shareRota(printOnly=false) {
+        if(!state.datasets.length) throw Error("Load a kitchen before sharing a rota.");
+        const mondayStart=state.datasets[0].week;
+        const status=state.snapshot==="posted"?"Posted schedule":dirtyCount()?"Draft - unsaved":"Draft schedule";
+        function build(start) {
+            const make=previous=>({
+                start,status,note:"Full week · All staff in the loaded kitchens",
+                sites:state.datasets.map((d,i)=>shareSite(previous?[d,previous[i]]:[d],start))
+            });
+            if(start===mondayStart) return make(null);
+            // Sunday belongs to the preceding Monday-based dataset. Never relabel the current Sunday.
+            if(start!==addDays(mondayStart,-1)) throw Error("Select the loaded Monday or the Sunday immediately before it.");
+            return Promise.all(state.datasets.map(d=>api({brand_id:d.brand_id,week:addDays(mondayStart,-7)}))).then(make);
+        }
+        window.RotaShare.show({start:mondayStart,min:addDays(mondayStart,-1),max:mondayStart,build,printOnly});
+    }
+    window.addEventListener("beforeprint",()=>{
+        if(state.tab==="schedule" && !state.loadingData && state.datasets.length && !document.getElementById("rota-share")) shareRota(true);
+    });
+
     function csv() {
         const rows = [
             [
@@ -2076,7 +2170,7 @@
                     updateTimeline();
                 }
             } else if (cmd === "csv") csv();
-            else if (cmd === "print") window.print();
+            else if (cmd === "print") shareRota();
         } catch (err) {
             if($("wfDialog").open)$("dialogError").textContent=err.message;
             else notice(err.message, true);

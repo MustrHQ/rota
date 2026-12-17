@@ -329,7 +329,10 @@ class RotaWorkspace
             [$brand, $week],
         );
         $staff = $this->rows(
-            "SELECT s.id,s.name,s.hourly_rate FROM staff s JOIN staff_brands b ON b.staff_id=s.id WHERE b.brand_id=? AND s.is_active=1 ORDER BY s.name",
+            "SELECT s.id,s.name,s.hourly_rate,
+                (SELECT CASE WHEN COUNT(*)>1 THEN 'Multiple roles' ELSE MAX(r.name) END
+                 FROM staff_roles sr JOIN roles r ON r.id=sr.role_id WHERE sr.staff_id=s.id AND r.is_active=1) AS default_job
+             FROM staff s JOIN staff_brands b ON b.staff_id=s.id WHERE b.brand_id=? AND s.is_active=1 ORDER BY s.name",
             [$brand],
         );
         $requests = $this->rows(

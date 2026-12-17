@@ -2,6 +2,7 @@
 const fs = require("node:fs");
 const assert = require("node:assert/strict");
 const { JSDOM } = require("jsdom");
+require("./rota-share.cjs");
 let html = fs.readFileSync(__dirname + "/../admin/workforce.php", "utf8");
 html = html.slice(
     html.indexOf('<section id="workforce"'),
@@ -137,6 +138,12 @@ w.fetch = async (url, opt) => {
     return { ok: true, json: async () => structuredClone(payload) };
 };
 w.print = () => {};
+const config=w.document.createElement("script");
+config.id="rota-share-config";
+config.type="application/json";
+config.textContent=JSON.stringify({zone:"Europe/London",user:"Test Owner",logo:[]});
+w.document.body.append(config);
+w.eval(fs.readFileSync(__dirname+"/../assets/rota-share.js","utf8"));
 w.eval(fs.readFileSync(__dirname + "/../assets/workforce.js", "utf8"));
 const wait = () => new Promise((r) => setTimeout(r, 20));
 const $ = (id) => w.document.getElementById(id);
@@ -178,6 +185,30 @@ const click = (selector, scope = w.document) => {
     const hasPending=()=>!w.document.querySelector('[data-command="saveDraft"]').disabled;
     assert.equal(w.document.querySelectorAll(".wf-location-row").length,1);
     assert.equal(w.document.querySelectorAll(".wf-hour-ruler span").length,42);
+    command("print");
+    const preview=()=>$("rota-share").querySelector(".rs-paper").textContent;
+    assert.match(preview(),/09:00 - 17:00/);
+    assert.match(preview(),/Draft schedule/);
+    assert(!preview().includes("£") && !preview().includes("Synthetic rest warning"));
+    const select=$("rota-share").querySelector("select");
+    select.value="2026-12-13";
+    select.dispatchEvent(new w.Event("change"));
+    await wait();
+    assert.match(preview(),/13\/12\/2026/);
+    assert.match(preview(),/19\/12\/2026/);
+    assert(!preview().includes("20/12/2026"));
+    assert(calls.some(p=>p.week==="2026-12-07" && Number(p.brand_id)===1));
+    click('#rota-share [data-action="back"]');
+    choose("wfSnapshot","posted");
+    command("print");
+    assert.match(preview(),/No posted schedule/);
+    assert(!preview().includes("09:00 - 17:00"),"Unposted draft must not leak into the posted rota");
+    click('#rota-share [data-action="back"]');
+    choose("wfSnapshot","draft");
+    w.dispatchEvent(new w.Event("beforeprint"));
+    assert.match(preview(),/09:00 - 17:00/);
+    w.dispatchEvent(new w.Event("afterprint"));
+    assert(!$("rota-share") && !posts().length);
     const stacked=w.document.querySelectorAll('.wf-cell[data-cell-date="2026-12-14"] .wf-shift');
     assert.equal(stacked.length,2);
     assert.notEqual(stacked[0].style.top,stacked[1].style.top);

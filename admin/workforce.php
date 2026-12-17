@@ -31,6 +31,7 @@ admin_header(
   <dialog id="wfDialog" class="wf-dialog"><div class="wf-dialog-head"><h2 id="wfDialogTitle"></h2><button type="button" class="btn ghost small" id="closeDialog" aria-label="Close dialog">×</button></div><div id="wfDialogBody"></div></dialog>
   <p class="wf-help">Apply edits, then Save the draft. Review &amp; post updates the published schedule.</p>
 </section>
+<?php require_once __DIR__ . '/../rota_share.php'; rota_share_assets(); ?>
 <script src="../assets/workforce.js<?= asset_v(
     "workforce.js",
 ) ?>" defer></script>
