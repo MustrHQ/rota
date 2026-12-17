@@ -202,3 +202,12 @@ CREATE TABLE IF NOT EXISTS rota_hourly_sales (
  brand_id INT UNSIGNED NOT NULL, day DATE NOT NULL, amounts TEXT NOT NULL,
  PRIMARY KEY(brand_id,day), FOREIGN KEY(brand_id) REFERENCES brands(id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- Each owner has a separate manager identity for report sign-off.
+CREATE TABLE IF NOT EXISTS report_managers (
+  admin_id INT UNSIGNED NOT NULL PRIMARY KEY,
+  display_name VARCHAR(90) NOT NULL DEFAULT '',
+  signature MEDIUMTEXT NOT NULL,
+  include_signature TINYINT(1) NOT NULL DEFAULT 0,
+  FOREIGN KEY (admin_id) REFERENCES admins(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

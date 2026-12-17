@@ -67,6 +67,13 @@ flash_render();
 ?>
 
 <div class="panel">
+    <div class="panel-head"><h2>My report details</h2>
+        <a class="btn ghost small" href="reports.php?settings=manager#report-manager">Manager settings</a>
+    </div>
+    Set the manager name and optional signature for staff and team reports you generate.
+</div>
+
+<div class="panel">
     <div class="panel-head"><h2>Add an admin</h2></div>
     <form method="post" autocomplete="off">
         <?= csrf_field() ?>

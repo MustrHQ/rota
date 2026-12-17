@@ -36,6 +36,7 @@ def request(path, data=None, content_type=None):
     except urllib.error.HTTPError as error:
         return error.code, error.read().decode()
 try:
+    subprocess.run(["php", "tests/reports.php"], cwd=root, check=True)
     for _ in range(50):
         try:
             status, page = request('login.php')
@@ -60,6 +61,36 @@ try:
     status, plan = request('workforce_api.php?action=suggest&brand_id=1&week=2027-02-22&version=2&mode=demand')
     assert status == 200 and len(json.loads(plan)['proposals']) == 2
     print('PASS HTTP workflows: login redirect, seven owner-only routes, role scope, cross-area denial, missing CSRF rejection')
+    for path in ['reports.php?export=csv','reports.php?staff=1&export=pdf']:
+        assert request(path)[0] == 403
+    opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+    def post_form(path, **values):
+        return request(path, urllib.parse.urlencode(values).encode(), 'application/x-www-form-urlencoded')
+    def token(page):
+        return re.search(r'name="csrf" value="([^"]+)"', page).group(1)
+    status, page = post_form('login.php', csrf=token(request('login.php')[1]), username='owner', password='Test-password-37')
+    assert status == 200
+    url = 'reports.php?from=2026-12-14&to=2026-12-14'
+    status, page = request(url)
+    assert status == 200 and 'Team total' in page and '£112.00' in page
+    assert post_form(url, manager='Unauthorized', strokes='[]')[0] == 400
+    assert request('reports.php?staff=999999&export=pdf')[0] == 400
+    assert request('reports.php?from=2026-12-14&to=2026-12-12&export=csv')[0] == 400
+    status, page = post_form(url, csrf=token(page), manager='Demo & Co', strokes='[]')
+    assert status == 200 and 'Demo &amp; Co' in page
+    assert 'Week total' in request(url+'&staff=1')[1]
+    assert '112.00' in request(url+'&staff=1&export=csv')[1]
+    for suffix in ['', '&staff=1']:
+        with opener.open(base+url+suffix+'&export=pdf') as response:
+            assert response.headers.get_content_type() == 'application/pdf'
+            pdf = response.read()
+            assert pdf.startswith(b'%PDF-1.4') and pdf.endswith(b'%%EOF\n')
+            assert pdf.count(b'/Type /Page ') == 1 and b'Demo & Co'.hex().encode() in pdf and b'112.00'.hex().encode() in pdf
+    post_form(url, csrf=token(page), manager='测试', strokes='[]')
+    page = request(url+'&export=pdf')[1]
+    assert 'data-autoprint="1"' in page and '测试' in page
+    post_form(url, csrf=token(page), manager='', strokes='[]')
+    print('PASS HTTP reports: owner-only access, CSRF, date validation, manager, team/staff totals and Unicode print')
     if os.environ.get("ROTA_BROWSER_TEST") == "1":
         subprocess.run(["node", "tests/workforce-browser.cjs"], cwd=root, check=True, timeout=90)
 finally:
