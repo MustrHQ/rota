@@ -22,7 +22,8 @@ def php_quote(s):
     return "'" + s.replace('\\', '\\\\').replace("'", "\\'") + "'"
 values = {'DB_HOST': os.environ.get('ROTA_TEST_HOST', '127.0.0.1'), 'DB_NAME': db,
           'DB_USER': os.environ.get('ROTA_TEST_USER', 'root'), 'DB_PASS': os.environ.get('ROTA_TEST_PASS', ''),
-          'APP_NAME': 'Test Rota', 'APP_TZ': 'Europe/London', 'CURRENCY': '£', 'SESSION_NAME': 'rota_test_session'}
+          'APP_NAME': 'Test Rota', 'APP_TZ': 'Europe/London', 'CURRENCY': '£', 'SESSION_NAME': 'rota_test_session',
+          'GRACE_MINUTES': '10', 'NOSHOW_AFTER_MINUTES': '60'}
 config.write_text('<?php\n' + '\n'.join('define(' + php_quote(k) + ',' + php_quote(v) + ');' for k, v in values.items()))
 log = open(root / 'tests-http.log', 'wb')
 server = subprocess.Popen(['php', '-S', '127.0.0.1:8093'], cwd=root, stdout=log, stderr=log)
@@ -69,7 +70,7 @@ try:
     def token(page):
         return re.search(r'name="csrf" value="([^"]+)"', page).group(1)
     status, page = post_form('login.php', csrf=token(request('login.php')[1]), username='owner', password='Test-password-37')
-    assert status == 200
+    assert status == 200 and 'Manage timecards' in page, ('Owner dashboard', status)
     url = 'reports.php?from=2026-12-14&to=2026-12-14'
     status, page = request(url)
     assert status == 200 and 'Team total' in page and '£112.00' in page
