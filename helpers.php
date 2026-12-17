@@ -1,5 +1,6 @@
 <?php
 require_once __DIR__ . '/db.php';
+require_once __DIR__ . '/workforce_access.php';
 
 // If the app hasn't been set up yet, send visitors to the installer.
 // (Every page that includes this file lives one level deep, e.g. /admin or /kiosk.)
@@ -60,6 +61,12 @@ function require_admin(): void
     if (empty($_SESSION['admin_id'])) {
         header('Location: login.php');
         exit;
+    }
+    $role = workforce_role(db(), (int) $_SESSION['admin_id']);
+    if ($role === 'denied') { http_response_code(403); exit('This account is no longer available.'); }
+    if ($role !== 'owner' && !in_array(basename($_SERVER['SCRIPT_NAME'] ?? ''), ['workforce.php','workforce_api.php','logout.php'], true)) {
+        if (basename($_SERVER['SCRIPT_NAME'] ?? '') === 'index.php' && ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'GET') { header('Location: workforce.php'); exit; }
+        http_response_code(403); exit('This account can use the scheduling workspace only.');
     }
 }
 
@@ -232,7 +239,7 @@ function admin_icon(string $name): string
         'chev-l'     => '<path d="m15 6-6 6 6 6"/>',
         'check'      => '<path d="m5 12.5 4.5 4.5L19 7.5"/>',
     ];
-    return '<svg class="ic" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' . ($p[$name] ?? '') . '</svg>';
+    return '<svg class="ic" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' . ($p[$name] ?? $p['planner']) . '</svg>';
 }
 
 function admin_head(string $title): void
@@ -258,6 +265,7 @@ function admin_header(string $title, string $active = '', string $subtitle = '')
             'import'     => ['Import timecards', 'import.php'],
         ],
         'People' => [
+            'workforce' => ['Area scheduling', 'workforce.php'],
             'planner'   => ['Schedule planner', 'planner.php'],
             'schedules' => ['Rota', 'schedules.php'],
             'staff'     => ['Staff', 'staff.php'],
@@ -265,6 +273,7 @@ function admin_header(string $title, string $active = '', string $subtitle = '')
         'Setup' => [
             'lists'  => ['Brands & roles', 'lists.php'],
             'kiosks' => ['Kiosks', 'kiosks.php'],
+            'workforce-access' => ['Area access', 'workforce-access.php'],
             'admins' => ['Admins', 'admins.php'],
         ],
         'Tools' => [
@@ -273,8 +282,11 @@ function admin_header(string $title, string $active = '', string $subtitle = '')
         ],
     ];
 
+    if (!empty($_SESSION['admin_id']) && workforce_role(db(), (int) $_SESSION['admin_id']) !== 'owner') {
+        $groups = ['Scheduling' => ['workforce' => ['Area scheduling', 'workforce.php']]];
+    }
     admin_head($title);
-    echo '<body class="admin has-side">';
+    echo '<body class="admin has-side' . ($active === 'workforce.php' ? ' workforce-page' : '') . '">';
     echo '<input type="checkbox" id="navtog" class="navtog-input">';
     echo '<aside class="side">';
     echo '<a class="side-brand" href="index.php"><img src="../assets/logo-light.svg' . asset_v('logo-light.svg') . '" alt="' . e(APP_NAME) . '"></a>';
@@ -296,6 +308,9 @@ function admin_header(string $title, string $active = '', string $subtitle = '')
     echo '<label class="scrim" for="navtog"></label>';
     echo '<main class="main"><header class="topbar">';
     echo '<label class="burger" for="navtog" aria-label="Menu">' . admin_icon('menu') . '</label>';
+    if ($active === 'workforce.php') {
+        echo '<a class="wf-header-brand" href="index.php"><img src="../assets/logo-light.svg' . asset_v('logo-light.svg') . '" alt="' . e(APP_NAME) . '"></a>';
+    }
     echo '<div class="topbar-title"><h1>' . e($title) . '</h1>'
        . ($subtitle !== '' ? '<p class="sub">' . e($subtitle) . '</p>' : '') . '</div>';
     echo '</header>';

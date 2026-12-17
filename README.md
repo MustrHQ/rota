@@ -23,6 +23,8 @@ Part of the [MustrHQ](https://mustrhq.app) open-source set, alongside [MustrHQ S
 
 ## What's built
 
+- **Area scheduling** — dated draft/posted weekly and daily schedules, area/kitchen manager permissions, segmented shifts and transfers, optional break placement, templates, bulk actions, pay codes, skill and certification checks, time off, availability, three-month absence calendar, coverage charts, proposed cover for vacancies and demand gaps, hourly sales forecasts and searchable audit history. Run **Database update** after upgrading. Read the [setup guide and scope limits](docs/AREA-SCHEDULING.md) before upgrading. This is an independent implementation and does not claim full UKG parity.
+
 - **Kiosk** (`kiosk/`) — tap name → PIN → clock in/out. Live wall clock and a per-person elapsed timer. A tablet is paired to the kiosk with a **code** (see below). If the code is tied to a brand, that kiosk shows only the staff assigned to that brand and tags their clock-ins with it automatically; a general code shows everyone and asks people who work more than one brand. Failed-PIN lockout.
 - **Home** — a welcome banner with a live clock, then tiles: *Manage timecards* (a **Must fix** count broken down into missed out-punches, unexcused absences and late-ins, plus **Clean timecards**, for today / this week / last week / this month), *On shift now*, *Today* (arrivals, late, no-shows, hours, labour cost so far) and *Quick links*.
 - **Exceptions** — every timecard problem for a period in one list, filterable by type, each with a one-click fix: set a missing clock-out, add a punch for an absence (pre-filled from the rota), or review a late arrival.
@@ -33,8 +35,8 @@ Part of the [MustrHQ](https://mustrhq.app) open-source set, alongside [MustrHQ S
 - **Brands & roles** — add, rename, activate/deactivate, delete.
 - **Schedules** — a lightweight recurring "expected start" per person per weekday (drives the late/no-show flags), a whole-team rota grid, and export of the rota as **CSV, PDF, or JPG**.
 - **Kiosks** — create and manage pairing codes for your tablets; optionally tie each to a brand.
-- **Admins** — add or remove admin accounts and change passwords (every admin has equal access).
-- **Reports** — hours and wage totals per staff and labour cost per brand for any date range, with CSV export.
+- **Admins** — owners add or remove accounts and change passwords. **Area access** restricts managers to assigned areas or kitchens; existing accounts remain owners until restricted.
+- **Reports** — detailed staff statements, a one-page team review, estimated gross pay, brand totals, CSV and PDF downloads.
 
 ---
 
@@ -134,7 +136,15 @@ Anyone without a schedule for that day is never flagged. All thresholds live in 
 
 ## Pay totals
 
-Reports total only **completed** shifts (those with a clock-out), so an in-progress shift never inflates wages. Any open shifts in the range are noted separately. Wages = hours × the person's hourly rate.
+### Review hours before payroll
+
+Open **Reports**. Last 7 days and Last 90 days include today. Last month covers the previous calendar month. This month to date starts on the first, and This week starts on Monday. Custom dates include both endpoints in the business timezone.
+
+- Choose **Whole team** for all active staff, including people with zero hours, plus inactive staff with timecards in the period. Select a name for shift times, brands, notes, weekly totals, average and longest shifts. Download the current view as PDF or CSV.
+- The team PDF fits up to 31 staff on one A4 page. Larger teams get a taller single page. For text beyond the built-in PDF font, the browser opens Print so you can choose Save as PDF using installed fonts. Browser printing follows your paper and scale settings.
+- Each completed timecard belongs to its local clock-in date. A **+1** clock-out is on the next day. The full elapsed time counts, including overnight shifts and clock changes. Open and non-positive entries are excluded. Overlapping completed entries are included and flagged. Check warnings and missing rates against **Timesheets** and **Staff** before paying.
+- Estimated gross pay uses recorded seconds and the employee's **current** hourly rate, rounded once per employee. Displayed decimal hours are rounded separately. The team total adds those penny amounts. Check historical rate changes, premiums, any unpaid breaks still on the clock and deductions separately. Reports do not issue payments.
+- On an existing installation run **Database update** after updating the files. Open **Admins → Manager settings** or **Reports → Manager settings**. Save a manager name to add it to your reports. Each owner has separate settings. An optional drawing is stored in the database. Enable automatic signing only if you want it printed on every report you generate. Clear the drawing and save to remove it. Existing downloaded files stay unchanged. Employee sign-off remains blank.
 
 ---
 
@@ -205,7 +215,7 @@ admin/
   lists.php         brands & roles
   kiosks.php        kiosk pairing codes (per-tablet, optional brand)
   admins.php        admin accounts
-  reports.php       hours, wages, CSV
+  reports.php       staff and team hours, wages, PDF, CSV and manager settings
 uploads/            staff photos (script execution blocked via .htaccess)
 backups/            rollback backups from the in-admin updater (web access denied)
 ```

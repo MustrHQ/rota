@@ -67,6 +67,13 @@ flash_render();
 ?>
 
 <div class="panel">
+    <div class="panel-head"><h2>My report details</h2>
+        <a class="btn ghost small" href="reports.php?settings=manager#report-manager">Manager settings</a>
+    </div>
+    Set the manager name and optional signature for staff and team reports you generate.
+</div>
+
+<div class="panel">
     <div class="panel-head"><h2>Add an admin</h2></div>
     <form method="post" autocomplete="off">
         <?= csrf_field() ?>
@@ -117,7 +124,7 @@ flash_render();
         <?php endforeach; ?>
         </tbody>
     </table></div>
-    <p class="hint">Every admin has the same access. You can't delete your own account or the last remaining admin.</p>
+    <p class="hint">Existing accounts have owner access unless restricted under <a href="workforce-access.php">Area access</a>. You can't delete your own account or the last remaining admin.</p>
 </div>
 
 <?php admin_footer(); ?>

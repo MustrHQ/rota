@@ -4,6 +4,20 @@ All notable changes to MustrHQ Rota. Versions follow [Semantic Versioning](https
 
 ## Unreleased
 
+### Added
+- Area-scoped dated scheduling with weekly/daily views and employee/job/kitchen grouping.
+- Segmented shifts, explicit breaks, transfers, open shifts, templates and repeat/copy/swap actions.
+- Draft versions, reviewed schedule posting and immutable publication snapshots.
+- Manager-recorded time-off decisions, cancellations and dated availability.
+- Staffing demand, operational rule warnings, manual forecasts/budgets and an audit trail.
+- Owner-managed area/kitchen roles with server-side restrictions on legacy admin routes.
+- MySQL, HTTP permission and DOM workflow tests. See `docs/AREA-SCHEDULING.md` for migration and limitations.
+
+### Upgrading
+- Back up code and database, upload the files, then run **Database update** before using **Area scheduling**.
+- Existing clock-ins and recurring attendance patterns are preserved. Existing administrators remain owners until restricted in **Area access**.
+- Dated schedules do not yet replace the recurring pattern used by legacy late/no-show calculations. Posting sends no external notifications.
+
 ## 1.1.0
 ### Added
 - **Exceptions** page: every timecard problem for a period in one list — missed clock-outs,

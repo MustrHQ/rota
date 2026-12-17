@@ -1,0 +1,48 @@
+name: Scheduling tests
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  workforce:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        php: ['7.4', '8.3']
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: test-only-password
+          MYSQL_DATABASE: rota_test
+        ports: ['3306:3306']
+        options: >-
+          --health-cmd="mysqladmin ping -h localhost -ptest-only-password"
+          --health-interval=10s --health-timeout=5s --health-retries=10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: pdo_mysql, mbstring
+          coverage: none
+      - name: Lint PHP
+        run: find . -name '*.php' -not -path './.git/*' -print0 | xargs -0 -n1 php -l
+      - name: Test scheduling with MySQL
+        env:
+          ROTA_TEST_DB: rota_test
+          ROTA_TEST_PASS: test-only-password
+        run: php tests/workforce.php
+      - name: Install browser test client
+        if: matrix.php == '8.3'
+        run: npm install --prefix "$RUNNER_TEMP/rota-ui" --ignore-scripts playwright-core@1.56.1
+      - name: Test authenticated HTTP routes and planner layout
+        env:
+          ROTA_TEST_DB: rota_test
+          ROTA_TEST_PASS: test-only-password
+          ROTA_BROWSER_TEST: ${{ matrix.php == '8.3' && '1' || '0' }}
+          NODE_PATH: ${{ runner.temp }}/rota-ui/node_modules
+        run: python3 tests/workforce-http.py
+      - name: Test DOM workflows
+        run: |
+          npm install --prefix "$RUNNER_TEMP/rota-ui" jsdom@27
+          NODE_PATH="$RUNNER_TEMP/rota-ui/node_modules" node tests/workforce-ui.cjs

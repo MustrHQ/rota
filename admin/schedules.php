@@ -64,157 +64,33 @@ if (($_GET['export'] ?? '') === 'csv') {
     exit;
 }
 
-/* ------------------------- printable rota (PDF / JPG) -------------- */
+/* Weekly pattern preview. Keep the recurring schedule separate from dated area drafts. */
 if (($_GET['view'] ?? '') === 'print') {
-    $today = today_local_date();
+    require_once __DIR__ . '/../rota_share.php';
+    header('Cache-Control: private, no-store');
+    $today = new DateTimeImmutable('today', app_tz());
+    $start = $today->modify('-' . $today->format('w') . ' days')->format('Y-m-d');
+    $roles = [];
+    foreach (db()->query('SELECT sr.staff_id, r.name FROM staff_roles sr JOIN roles r ON r.id=sr.role_id
+            WHERE r.is_active=1 ORDER BY r.name') as $row) {
+        $roles[$row['staff_id']][] = $row['name'];
+    }
+    $staff = [];
+    foreach ($activeStaff as $s) {
+        $staff[] = ['name'=>$s['name'], 'job'=>count($roles[$s['id']] ?? []) > 1 ? 'Multiple roles' : ($roles[$s['id']][0] ?? ''), 'week'=>$rota[$s['id']] ?? []];
+    }
     ?>
 <!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title><?= e(APP_NAME) ?> — Rota</title>
-<style>
-  :root{font-family:-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
-  body{margin:24px;color:#1a1d22}
-  h1{font-size:20px;margin:0 0 2px}
-  .sub{color:#6b7280;font-size:13px;margin:0 0 16px}
-  table{border-collapse:collapse;width:100%}
-  th,td{border:1px solid #cbd2da;padding:8px 10px;text-align:center;font-size:13px}
-  th{background:#eef1f4}
-  th:first-child,td:first-child{text-align:left;font-weight:600;white-space:nowrap}
-  td.t{font-family:ui-monospace,Menlo,Consolas,monospace}
-  .muted{color:#aab2bd}
-  .toolbar{margin:0 0 16px;display:flex;gap:8px;flex-wrap:wrap}
-  .btn{font:inherit;font-size:13px;padding:8px 12px;border:1px solid #cbd2da;border-radius:8px;background:#fff;cursor:pointer;text-decoration:none;color:#1a1d22}
-  .btn.primary{background:#1a1d22;color:#fff;border-color:#1a1d22}
-  @media print{ .toolbar{display:none} body{margin:0} @page{size:A4 landscape;margin:12mm} }
-</style>
+<meta name="robots" content="noindex">
+<title><?= e(APP_NAME) ?> · Weekly rota</title>
+<?php rota_share_assets(['start'=>$start, 'staff'=>$staff]); ?>
 </head>
 <body>
-<div class="toolbar">
-    <button class="btn primary" onclick="window.print()">Save as PDF (Print)</button>
-    <button class="btn" id="jpgBtn" type="button">Download JPG</button>
-    <a class="btn" href="schedules.php">Back to admin</a>
-</div>
-<h1><?= e(APP_NAME) ?> — Weekly rota</h1>
-<p class="sub">Times shown in <?= e(APP_TZ) ?>. Generated <?= e($today) ?>.</p>
-
-<?php if (!$activeStaff): ?>
-    <p class="muted">No active staff yet.</p>
-<?php else: ?>
-<table id="rota">
-    <thead><tr><th>Staff</th><?php foreach ($DAYS as $d): ?><th><?= e(substr($d, 0, 3)) ?></th><?php endforeach; ?></tr></thead>
-    <tbody>
-    <?php foreach ($activeStaff as $s): $sid = (int) $s['id']; ?>
-        <tr><td><?= e($s['name']) ?></td>
-        <?php foreach ($DAYS as $dow => $label): $c = $rota[$sid][$dow] ?? ''; ?>
-            <td class="t"><?= $c !== '' ? e($c) : '<span class="muted">·</span>' ?></td>
-        <?php endforeach; ?>
-        </tr>
-    <?php endforeach; ?>
-    </tbody>
-</table>
-<?php endif; ?>
-
-<script>
-(function () {
-    var btn = document.getElementById('jpgBtn');
-    var table = document.getElementById('rota');
-    if (!btn || !table) { if (btn) btn.style.display = 'none'; return; }
-    var SANS = '-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif';
-    var MONO = 'ui-monospace,Menlo,Consolas,monospace';
-
-    btn.addEventListener('click', function () {
-        var rows = [].slice.call(table.querySelectorAll('tr')).map(function (tr) {
-            return [].slice.call(tr.children).map(function (cell) {
-                var t = cell.textContent.trim();
-                return t === '\u00b7' ? '' : t;
-            });
-        });
-        if (!rows.length) return;
-        var ncols = rows[0].length;
-        var dpr = window.devicePixelRatio || 1;
-        var pad = 24, titleH = 54, headH = 34, rowH = 30;
-
-        var cvs = document.createElement('canvas');
-        var ctx = cvs.getContext('2d');
-
-        // measure column widths
-        ctx.font = '600 14px ' + SANS;
-        var nameW = 140;
-        rows.forEach(function (r) { nameW = Math.max(nameW, ctx.measureText(r[0]).width + 24); });
-        var dayW = 64;
-        rows.forEach(function (r) { for (var c = 1; c < ncols; c++) dayW = Math.max(dayW, ctx.measureText(r[c]).width + 20); });
-        dayW = Math.min(dayW, 200);
-
-        var gridW = nameW + dayW * (ncols - 1);
-        var totalRows = rows.length;           // incl. header
-        var dataRows = totalRows - 1;
-        var gridH = headH + rowH * dataRows;
-        var W = pad * 2 + gridW;
-        var H = pad * 2 + titleH + gridH;
-
-        cvs.width = Math.ceil(W * dpr);
-        cvs.height = Math.ceil(H * dpr);
-        ctx.scale(dpr, dpr);
-
-        // background
-        ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, W, H);
-
-        // title
-        ctx.textAlign = 'left';
-        ctx.fillStyle = '#1a1d22'; ctx.font = '700 18px ' + SANS;
-        ctx.fillText(<?= json_encode(APP_NAME . ' — Weekly rota') ?>, pad, pad + 18);
-        ctx.fillStyle = '#6b7280'; ctx.font = '13px ' + SANS;
-        ctx.fillText('Times in ' + <?= json_encode(APP_TZ) ?> + ' \u00b7 ' + <?= json_encode($today) ?>, pad, pad + 38);
-
-        var x0 = pad, y0 = pad + titleH;
-        function colX(c) { return c === 0 ? x0 : x0 + nameW + dayW * (c - 1); }
-        function colW(c) { return c === 0 ? nameW : dayW; }
-
-        // header background
-        ctx.fillStyle = '#eef1f4'; ctx.fillRect(x0, y0, gridW, headH);
-
-        // cell text
-        for (var r = 0; r < totalRows; r++) {
-            var ry = (r === 0) ? y0 : y0 + headH + rowH * (r - 1);
-            var rh = (r === 0) ? headH : rowH;
-            var ty = ry + rh / 2 + 4.5;
-            for (var c = 0; c < ncols; c++) {
-                var txt = rows[r][c] || '';
-                ctx.fillStyle = '#1a1d22';
-                if (r === 0) ctx.font = '700 13px ' + SANS;
-                else ctx.font = '13px ' + (c === 0 ? SANS : MONO);
-                if (c === 0) { ctx.textAlign = 'left'; ctx.fillText(txt, colX(c) + 10, ty); }
-                else if (txt) { ctx.textAlign = 'center'; ctx.fillText(txt, colX(c) + colW(c) / 2, ty); }
-            }
-        }
-
-        // borders
-        ctx.strokeStyle = '#cbd2da'; ctx.lineWidth = 1;
-        for (var vc = 0; vc <= ncols; vc++) {
-            var vx = (vc === 0) ? x0 : x0 + nameW + dayW * (vc - 1);
-            ctx.beginPath(); ctx.moveTo(vx + 0.5, y0); ctx.lineTo(vx + 0.5, y0 + gridH); ctx.stroke();
-        }
-        ctx.beginPath(); ctx.moveTo(x0, y0 + 0.5); ctx.lineTo(x0 + gridW, y0 + 0.5); ctx.stroke();
-        ctx.beginPath(); ctx.moveTo(x0, y0 + headH + 0.5); ctx.lineTo(x0 + gridW, y0 + headH + 0.5); ctx.stroke();
-        for (var hr = 1; hr <= dataRows; hr++) {
-            var hy = y0 + headH + rowH * hr;
-            ctx.beginPath(); ctx.moveTo(x0, hy + 0.5); ctx.lineTo(x0 + gridW, hy + 0.5); ctx.stroke();
-        }
-
-        cvs.toBlob(function (blob) {
-            if (!blob) { alert('Could not create the image.'); return; }
-            var a = document.createElement('a');
-            a.href = URL.createObjectURL(blob);
-            a.download = 'rota-' + <?= json_encode($today) ?> + '.jpg';
-            document.body.appendChild(a); a.click(); a.remove();
-            setTimeout(function () { URL.revokeObjectURL(a.href); }, 1000);
-        }, 'image/jpeg', 0.95);
-    });
-})();
-</script>
+<noscript>Enable JavaScript to preview the rota or <a href="schedules.php?export=csv">download the CSV</a>.</noscript>
 </body>
 </html>
     <?php
