@@ -795,3 +795,79 @@ body.admin.has-side.workforce-page {display:block;background:#fff;font-family:Ar
 #workforce .wf-cover-item small {display:block;color:#53657b;}
 #workforce .wf-cover-caution {color:#92420d;}
 #workforce .wf-record-list .wf-cover-item input {flex-shrink:0;}
+
+/* Keep the dock inside the planner when the daily controls wrap. */
+#workforce .wf-dock {display:flex;flex:0 1 auto;flex-direction:column;min-height:46px;min-width:0;}
+#workforce .wf-dock-tabs {flex:0 0 auto;overflow-x:auto;}
+#workforce .wf-dock-tabs button {flex-shrink:0;}
+#workforce .wf-dock-content {flex:1 1 auto;min-height:0;overscroll-behavior:contain;}
+#workforce .wf-grid-wrap {min-height:96px;}
+#workforce .wf-panel-controls {display:flex;align-items:center;gap:8px 14px;flex-wrap:wrap;margin:0 0 8px;}
+#workforce .wf-panel-controls label {display:inline-flex;align-items:center;gap:6px;color:#40506a;font:12px Arial,sans-serif;margin:0;}
+#workforce .wf-panel-controls :is(select,input,button) {font:12px Arial,sans-serif;color:#183358;background:#fff;border:1px solid #b7c4d6;border-radius:3px;padding:5px 8px;width:auto;max-width:180px;min-height:28px;margin:0;}
+#workforce .wf-panel-controls input[type=checkbox] {min-height:0;accent-color:#01216c;}
+#workforce .wf-panel-controls button {cursor:pointer;color:#01216c;}
+#workforce .wf-panel-controls button:hover {background:#edf3fc;}
+#workforce .wf-panel-controls button[aria-label$="month"] {font-size:18px;line-height:14px;}
+#workforce #wfCoverageChart {margin:10px 20px 0;}
+#workforce .wf-dock #wfCoverageChart {margin:0;}
+#workforce .wf-chart-key i {height:10px;width:10px;border-radius:2px;}
+#workforce .wf-target {background:#bd681c;}
+#workforce .wf-assigned {background:#01216c;}
+#workforce .wf-chart-summary {display:flex;gap:8px 20px;flex-wrap:wrap;align-items:center;font-size:11px;color:#55647a;}
+#workforce .wf-chart-summary strong {font-size:12px;color:#183358;}
+#workforce .wf-bars-scroll {overflow-x:auto;padding:22px 0;margin-bottom:5px;}
+#workforce .wf-bars {display:flex;min-width:100%;width:max-content;height:85px;border-bottom:1px solid #bfcbdb;background:linear-gradient(to bottom,#dde4ee 1px,transparent 1px) 0 0/100% 50%;font:10px Arial,sans-serif;font-variant-numeric:tabular-nums;}
+#workforce .wf-axis {position:sticky;left:0;z-index:2;min-width:30px;display:flex;flex-direction:column;justify-content:space-between;background:#fff;color:#55647a;}
+#workforce .wf-bar-pair {position:relative;display:flex;align-items:flex-end;justify-content:center;gap:2px;flex:1 0 var(--bar-width);min-width:var(--bar-width);}
+#workforce .wf-bar-pair:hover {background:#cddbf660;}
+#workforce .wf-bar-pair i {display:block;width:32%;max-width:18px;border-radius:1px 1px 0 0;}
+#workforce .wf-bar-pair b {position:absolute;top:-17px;color:#92420d;}
+#workforce .wf-bar-pair span {position:absolute;top:calc(100% + 4px);color:#415673;}
+#workforce .wf-gaps summary {font-size:12px;cursor:pointer;color:#01216c;padding:4px;}
+#workforce .wf-calendar-body {display:grid;grid-template-columns:minmax(0,3fr) minmax(200px,1fr);gap:16px;}
+#workforce .wf-months {display:grid;grid-template-columns:repeat(3,minmax(205px,1fr));gap:16px;overflow-x:auto;}
+#workforce .wf-calendar-body h4 {font:600 12px Arial,sans-serif;color:#01216c;margin:6px 0;}
+#workforce .wf-dates {display:grid;grid-template-columns:repeat(7,1fr);gap:2px;}
+#workforce .wf-dates small {font-size:10px;color:#546780;text-align:center;padding:4px;}
+#workforce .wf-dates button {cursor:pointer;background:#f3f6fa;min-height:26px;border:1px solid transparent;color:#334760;border-radius:2px;display:flex;align-items:center;justify-content:center;gap:3px;font:11px Arial,sans-serif;padding:3px 1px;}
+#workforce .wf-dates button.pending {background:#fff1db;color:#853d08;}
+#workforce .wf-dates button.booked {background:#dfe9fc;color:#01216c;}
+#workforce .wf-dates button b {font-size:9px;align-self:flex-start;}
+#workforce .wf-dates button:hover {border-color:#01216c;}
+#workforce .wf-dates button[aria-pressed=true] {background:#01216c;color:white;}
+#workforce .wf-dates button:focus-visible {outline:2px solid #4189dc;outline-offset:-2px;}
+#workforce .wf-day-absences {font-size:12px;}
+#workforce .wf-day-absences .wf-record-list {margin:0;}
+@media(max-width:960px) {
+    #workforce .wf-calendar-body {grid-template-columns:1fr;}
+    #workforce .wf-months {min-width:0;}
+    #workforce .wf-dock-content {padding:8px 12px;}
+}
+@media(max-width:650px) {
+    #workforce .wf-dock-tabs {justify-content:flex-start;}
+    #workforce .wf-dock-tabs button {padding:11px 8px;}
+    #workforce .wf-panel-controls {gap:6px;}
+    #workforce .wf-panel-controls :is(select,input,button) {max-width:152px;}
+    #workforce .wf-panel-controls label {flex-wrap:wrap;}
+    #workforce .wf-months {display:flex;flex-direction:column;overflow:visible;}
+    #workforce .wf-month:nth-child(2) {order:-1;}
+    #workforce .wf-dates button {min-height:33px;}
+    #workforce .wf-day-absences {grid-row:1;}
+}
+@media(max-height:650px) {
+    #wfContent:has(.wf-grid-wrap) {overflow:auto;}
+    #workforce .wf-dock.is-open {min-height:200px;}
+    #workforce .wf-menu-panel {max-height:calc(100dvh - 245px);}
+}
+
+#workforce .wf-log-panel {min-width:0;}
+#workforce .wf-log-meta {display:flex;flex-wrap:wrap;align-items:baseline;gap:8px 16px;color:#51627a;margin:6px 0 10px;font-size:11px;}
+#workforce .wf-log-meta strong {color:#01216c;}
+#workforce .wf-log-meta summary,#workforce .wf-log-results summary {color:#01216c;cursor:pointer;}
+#workforce .wf-log-meta details label {font-size:11px;display:inline-flex;align-items:center;margin:4px 12px 0 0;gap:4px;}
+#workforce .wf-log-meta input {width:auto;accent-color:#01216c;margin:0;}
+#workforce .wf-log-results {overflow:auto;}
+#workforce .wf-log-results th {white-space:nowrap;}
+#workforce .wf-log-results pre {font-size:11px;max-width:410px;max-height:210px;white-space:pre-wrap;overflow-wrap:anywhere;overflow:auto;}
+#workforce .wf-severity {color:#853d08;text-transform:capitalize;font-weight:bold;}

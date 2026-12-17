@@ -56,6 +56,12 @@ async function checkLayout(page, width, height) {
     assert.equal(scroll, 600);
     assert(Math.abs(day.nameLeft - week.nameLeft) <= 1, "Employee column should stay pinned");
     assert(day.gridHeight >= 100 && day.dockBottom <= height + 1, "Daily grid and add-ons should fit");
+    await page.click('[data-command="dock"][data-value="coverage"]');
+    await page.selectOption('[data-chart="step"]',"15");
+    const dock=await measure();
+    console.log("Coverage dock",width,dock);
+    assert(dock.dockBottom<=height+1&&dock.pageWidth<=width+1&&dock.gridHeight>=90,"Coverage must keep the schedule usable");
+    await page.click('[data-command="closeDock"]');
 }
 
 async function run() {
@@ -106,8 +112,28 @@ async function run() {
         assert.match(await page.innerText("#wfPlanTotals"),/2 selected · 08:00/);
         await page.click('#wfForm [type="submit"]');
         assert.match(await page.innerText("#wfSavedState"),/2 unsaved/);
+        const openPanel=name=>page.click('[data-command="dock"][data-value="'+name+'"]');
+        await openPanel("coverage");
+        await page.selectOption('[data-chart="day"]',"2027-02-22");
+        await page.selectOption('[data-chart="job"]',"1");
+        assert.match(await page.innerText(".wf-chart-summary"),/Demand covered/);
         await page.click('[data-command="undo"]');
         assert(await page.isDisabled('[data-command="saveDraft"]'));
+        assert.match(await page.innerText(".wf-chart-summary"),/Largest gap · 2/);
+        await openPanel("absence");
+        const selected=page.locator('[data-command="calDay"][data-date="2027-02-15"]');
+        await selected.click();
+        assert.match(await page.innerText(".wf-day-absences"),/Sam Sample/);
+        assert(!((await page.innerText(".wf-day-absences")).includes("Private note")));
+        await page.keyboard.press("ArrowRight");
+        assert.equal(await page.getAttribute('[data-command="calDay"][aria-pressed=true]',"data-date"),"2027-02-16");
+        await openPanel("audit");
+        await page.fill('[data-log-filter="query"]',"not-a-real-manager");
+        assert.match(await page.innerText("[data-match-count]"),/^0 of /);
+        await page.click('[data-command="clearLog"]');
+        await openPanel("rules");
+        await page.locator('[data-log="rules"]').waitFor();
+        console.log("PASS Chrome panels: responsive coverage, proposal totals, three-month absences, keyboard, audit and rules");
         console.log("PASS Chrome planning preview with a real opening and residual demand, local apply and undo");
         assert.deepEqual(writes, []);
         assert.deepEqual(errors, []);

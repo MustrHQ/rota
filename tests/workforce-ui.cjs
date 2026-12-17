@@ -81,7 +81,7 @@ const base = {
         min_rest_minutes: 660,
         max_week_minutes: 2880,
     },
-    violations: [],
+    violations: [{severity:"warning",shift_id:1,message:"Synthetic rest warning."},{severity:"warning",staff_id:2,message:"Synthetic week warning."}],
     catalogue: {
         installed:true,
         codes:[
@@ -95,7 +95,7 @@ const base = {
     forecasts: [{day:"2026-12-14",forecast_sales:100,opens_at:"09:00",closes_at:"17:00"}],
     sales_history:[{day:"2026-12-07",actual_sales:80},{day:"2026-11-30",actual_sales:120},{day:"2026-12-08",actual_sales:300}],
     templates: [],
-    audit: [],
+    audit: [{id:5,actor:"Example manager",created_at:"2026-12-14 09:00:00",action:"save_shift",entity_id:1,before_data:"null",after_data:JSON.stringify({staff_id:1,starts_at:"2026-12-14 09:00:00",ends_at:"2026-12-14 17:00:00",segments:"[]",label:"<b>Opening</b>"})}],
     actuals: [],
 };
 // The fixture is independent of the current calendar week.
@@ -112,6 +112,11 @@ w.fetch = async (url, opt) => {
                   new URL(url, "http://localhost/admin/").searchParams,
               );
     calls.push(p);
+    if(p.action==="absence_calendar")return {ok:true,json:async()=>[
+        {id:8,staff_id:1,staff_name:"Alex Example",starts_on:"2026-12-14",ends_on:"2026-12-15",paycode:"Holiday",status:"approved"},
+        {id:9,staff_id:1,staff_name:"Alex Example",starts_on:"2026-12-14",ends_on:"2026-12-14",paycode:"Training",status:"pending"},
+        {id:10,staff_id:2,staff_name:"Sam Sample",starts_on:"2026-12-14",ends_on:"2026-12-14",paycode:"Personal",status:"submitted"}
+    ]};
     if(p.action==="suggest")return {ok:true,json:async()=>({version:1,proposals:[
         {id:2,staff_id:2,role_id:1,starts_at:"2026-12-14 09:00:00",ends_at:"2026-12-14 17:00:00",minutes:480,cost:11200,preference:1},
         {id:0,staff_id:1,role_id:1,starts_at:"2026-12-15 10:00:00",ends_at:"2026-12-15 12:00:00",minutes:120,cost:2800,preference:0}
@@ -204,6 +209,57 @@ const click = (selector, scope = w.document) => {
         click(`[data-command="dock"][data-value="${dock}"]`);
         assert.match($("wfDockPanel").textContent,/All loaded kitchens/);
     }
+    await wait();
+    assert.equal(w.document.querySelectorAll(".wf-month").length,3);
+    const calDay=day=>w.document.querySelector('[data-command="calDay"][data-date="'+day+'"]');
+    assert.equal(calDay("2026-12-14").querySelector("b").textContent,"2");
+    choose("wfCalendarStatus","booked");
+    assert.equal(calDay("2026-12-14").querySelector("b").textContent,"1");
+    assert.match($("wfAbsences").textContent,/Holiday/);
+    calDay("2026-12-14").dispatchEvent(new w.KeyboardEvent("keydown",{bubbles:true,key:"ArrowRight"}));
+    assert.equal(w.document.activeElement.dataset.date,"2026-12-15");
+    command("calNext");
+    await wait();
+    assert.equal($("wfCalendarMonth").value,"2027-01");
+    command("calRefresh");
+    await wait();
+    assert.equal(calls.filter(p=>p.action==="absence_calendar").length,3);
+    const dock=key=>click('[data-command="dock"][data-value="'+key+'"]');
+    dock("coverage");
+    assert.equal(w.document.querySelectorAll(".wf-bar-pair").length,24);
+    const chart=(key,value)=>{
+        const el=w.document.querySelector('[data-chart="'+key+'"]');
+        el.value=value;
+        el.dispatchEvent(new w.Event("change",{bubbles:true}));
+    };
+    chart("day","2026-12-14");
+    assert.equal(w.document.querySelectorAll(".wf-bar-pair b").length,8);
+    chart("job","1");
+    chart("step","15");
+    assert.equal(w.document.querySelectorAll(".wf-bar-pair").length,96);
+    assert.equal(w.document.querySelectorAll(".wf-bar-pair b").length,32);
+    click('[data-chart="scheduled"]');
+    assert.equal(w.document.querySelectorAll(".wf-bar-pair .wf-assigned").length,0);
+    assert(w.document.querySelector('[data-chart="target"]').disabled);
+    click('[data-chart="scheduled"]');
+    dock("audit");
+    assert.match($("wfDockPanel").textContent,/Alex Example/);
+    assert.equal(w.document.querySelector(".wf-log-panel pre b"),null);
+    const searchLog=value=>{
+        const el=w.document.querySelector('[data-log-filter="query"]');
+        el.value=value;
+        el.dispatchEvent(new w.Event("input",{bubbles:true}));
+    };
+    searchLog("missing");
+    assert.equal(w.document.querySelector("[data-match-count]").textContent,"0 of 1");
+    command("clearLog");
+    assert.equal(w.document.querySelector("[data-match-count]").textContent,"1 of 1");
+    click('[data-field-index="1"]');
+    assert(w.document.querySelector(".wf-log-panel tbody td:nth-child(2)").hidden);
+    dock("rules");
+    searchLog("Sam");
+    assert.equal(w.document.querySelector("[data-match-count]").textContent,"1 of 2");
+    assert.equal($("wfSearch").value,"");
     command("closeDock");
     command("toggleLayout");
     assert.equal(w.document.querySelector(".wf-gantt"),null);
@@ -472,6 +528,9 @@ const click = (selector, scope = w.document) => {
         choose("wfInterval","60");
         choose("wfDay",sunday);
         assert.equal(w.document.querySelectorAll(".wf-hour-ruler span").length,ticks);
+        dock("coverage");
+        assert.equal(w.document.querySelectorAll(".wf-bar-pair").length,ticks*4);
+        command("closeDock");
         click('[data-tab="forecast"]');
         command("forecast");
         assert.equal($("wfSalesHours").querySelectorAll("input").length,ticks);
@@ -530,7 +589,7 @@ const click = (selector, scope = w.document) => {
     }
     assert.equal(errors.length, 0, String(errors));
     console.log(
-        "PASS DOM workflows: owner and manager catalogue, paid and staffed columns, automatic breaks, pay-code preview and cover, qualification expiry, sales forecasts, area, tabs, stacked bars, grouped paste, metrics, date-scoped cell actions, multi-edit review, availability repeats, clock changes, shift cancellation, breaks, undo/redo, failed draft retention and reviewed posting",
+        "PASS DOM workflows: coverage charts, absence calendar, audit filters, warning filters, cover generation, owner and manager catalogue, paid and staffed columns, automatic breaks, pay-code preview and cover, qualification expiry, sales forecasts, area, tabs, stacked bars, grouped paste, metrics, date-scoped cell actions, multi-edit review, availability repeats, clock changes, shift cancellation, breaks, undo/redo, failed draft retention and reviewed posting",
     );
 })()
     .catch((e) => {

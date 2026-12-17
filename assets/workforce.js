@@ -185,6 +185,9 @@
             if (ticket !== state.loading) return;
             $("wfWeek").value=scope.week;
             state.datasets = data;
+            calendar=null;
+            coverageView.day="";
+            coverageView.brand="0";
             state.originals = clone(data); state.history=[]; state.redo=[];
             state.loadedScope=scope;
             $("contextTitle").textContent =
@@ -470,16 +473,16 @@
         if(!state.show.shifts) return [];
         return state.mode==="day" ? dayShifts(g.shifts,state.day) : g.shifts;
     }
-    function dailyMetrics(day) {
+    function coverageSlots(day,interval,brand=0,job=0) {
         const start=localMidnight(day),end=localMidnight(addDays(day,1));
         const slots=[];
         const segments=allShifts().filter(s=>s.staff_id).flatMap(s=>s.segments.filter(working).map(g=>({from:+instant(g.start),to:+instant(g.end),location:Number(g.brand_id),job:Number(g.role_id),staff:s.staff_id})));
         // Work out the lowest headcount at any point in each interval, including breaks.
-        const locations=new Set(state.datasets.map(d=>d.brand_id));
-        const active=segments.filter(s=>locations.has(s.location));
-        const demand=state.datasets.flatMap(d=>d.demand.map(r=>({from:+instant(r.starts_at),to:+instant(r.ends_at),count:Number(r.required_people),job:Number(r.role_id),location:d.brand_id})));
-        for(let t=start;t<end;t+=state.interval*60000) {
-            const stop=Math.min(end,t+state.interval*60000);
+        const locations=new Set(state.datasets.map(d=>d.brand_id).filter(id=>!brand||id===brand));
+        const active=segments.filter(s=>locations.has(s.location)&&(!job||s.job===job));
+        const demand=state.datasets.flatMap(d=>d.demand.map(r=>({from:+instant(r.starts_at),to:+instant(r.ends_at),count:Number(r.required_people),job:Number(r.role_id),location:d.brand_id}))).filter(r=>locations.has(r.location)&&(!job||r.job===job));
+        for(let t=start;t<end;t+=interval*60000) {
+            const stop=Math.min(end,t+interval*60000);
             const staff=active.filter(g=>g.from<stop&&g.to>t);
             const targets=demand.filter(g=>g.from<stop&&g.to>t);
             const points=[t,...[...staff,...targets].flatMap(g=>[g.from,g.to]).filter(p=>p>t&&p<stop)];
@@ -507,8 +510,12 @@
                 gap=Math.max(gap,short);
             }
             const {hour,minute}=parts(new Date(t));
-            slots.push({minimum,required,gap,label:`${hour}:${minute}`});
+            slots.push({minimum,required,gap,start:t,label:`${hour}:${minute}`});
         }
+        return slots;
+    }
+    function dailyMetrics(day) {
+        const slots=coverageSlots(day,state.interval);
         const row=(title,key)=>`<tr class="wf-metric-row"><th scope="row">${title}</th>${state.columns.map(()=>"<td></td>").join("")}<td><div class="wf-metric-track">${slots.map(s=>`<span title="${s.label} · ${title}" class="${key==="gap"&&s.gap?"short":""}">${s.required===null&&key!=="minimum"?"–":s[key]}</span>`).join("")}</div></td></tr>`;
         return row("Demand · peak","required")+row("Scheduled · minimum","minimum")+row("Unfilled · peak","gap");
     }
@@ -556,19 +563,144 @@
         const tabs=[["coverage","Coverage"],["indicators","Indicators"],["absence","Absence calendar"],["audit","Audit"],["rules","Rule violation"]];
         let body="";
         if(state.dock==="coverage")body=renderCoverage();
-        if(state.dock==="rules")body=state.datasets.map(d=>`<div class="wf-card"><h3>${esc(kitchen(d.brand_id).name)} · ${d.violations.length} warnings</h3>${d.violations.map(v=>`<div class="wf-alert">${esc(v.message)}${v.shift_id?" · #"+v.shift_id:""}</div>`).join("")||"<p>No warnings in the last saved draft.</p>"}</div>`).join("");
+        if(state.dock==="rules")body=renderRules();
         if(state.dock==="audit") body=renderAudit();
         if(state.dock==="indicators") body=`<div class="wf-dock-stats">${$("wfStats").innerHTML}</div>`+renderForecast();
         if(state.dock==="absence") body=renderAbsence();
         return `<section class="wf-dock ${state.dock?"is-open":""} ${state.dockExpanded?"is-expanded":""}" aria-label="Schedule add-ons"><div class="wf-dock-tabs" role="tablist">${tabs.map(([k,l])=>`<button type="button" role="tab" aria-selected="${state.dock===k}" aria-controls="wfDockPanel" data-command="dock" data-value="${k}">${l}</button>`).join("")}${state.dock?`<button type="button" class="wf-dock-size" data-command="expandDock" aria-label="${state.dockExpanded?"Restore":"Expand"} add-on">↕</button><button type="button" data-command="closeDock" aria-label="Close add-on">×</button>`:""}</div>${state.dock?`<div id="wfDockPanel" class="wf-dock-content" role="tabpanel"><p class="wf-scope">All loaded kitchens · employee search does not filter this panel${state.dock==="rules"?" · last saved draft":""}</p>${body}</div>`:""}</section>`;
     }
+    let calendar=null;
+    const monthStep=(month,n)=>{
+        const value=new Date(month+"-01T12:00:00Z");
+        value.setUTCMonth(value.getUTCMonth()+n);
+        return iso(value).slice(0,7);
+    };
+    const monthTitle=month=>new Date(month+"-01T12:00:00Z").toLocaleDateString("en-GB",{month:"long",year:"numeric",timeZone:"UTC"});
     function renderAbsence() {
-        const days=Array.from({length:7},(_,i)=>addDays($("wfWeek").value,i));
-        const staff=new Map();state.datasets.forEach(d=>d.staff.forEach(s=>staff.set(Number(s.id),s.name)));
-        return `<div class="wf-controls"><button type="button" class="btn small" data-command="request">Record time off</button></div><table class="wf-list"><thead><tr><th>Employee</th>${days.map(day=>`<th>${esc(labelDay(day))}</th>`).join("")}</tr></thead><tbody>${[...staff].filter(([id])=>state.datasets.some(d=>d.requests.some(r=>Number(r.staff_id)===id))).map(([id,name])=>`<tr><th>${esc(name)}</th>${days.map(day=>`<td>${leaveHTML(id,day)}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
+        if(!calendar) {
+            const day=state.mode==="day"?state.day:state.datasets[0].week;
+            calendar={month:day.slice(0,7),day,status:"active",rows:null,error:"",loading:false};
+        }
+        const c=calendar;
+        if(!c.rows&&!c.error&&!c.loading) {
+            c.loading=true;
+            Promise.all(state.datasets.map(async d=>{
+                const rows=await api({action:"absence_calendar",brand_id:d.brand_id,month:c.month});
+                if(!Array.isArray(rows))throw new Error("Unable to read the absence calendar.");
+                return rows.map(r=>({...r,brand_id:d.brand_id}));
+            })).then(rows=>{
+                c.rows=rows.flat();
+            }).catch(err=>{c.error=err.message;}).finally(()=>{
+                c.loading=false;
+                if(c===calendar&&$("wfAbsences"))updateCalendar(c.focus);
+            });
+        }
+        const choices=[["active","Booked and pending"],["booked","Booked"],["pending","Awaiting approval"],["all","All statuses"]];
+        const controls=`<div class="wf-panel-controls">
+            <button type="button" data-command="calPrev" aria-label="Previous month">‹</button>
+            <input id="wfCalendarMonth" aria-label="Calendar month" type="month" min="1001-01" max="9998-12" value="${c.month}">
+            <button type="button" data-command="calNext" aria-label="Next month">›</button>
+            <button type="button" data-command="calToday">Today</button>
+            <button type="button" data-command="calRefresh">Refresh</button>
+            <label>Status ${sectionSelect("wfCalendarStatus",choices,c.status)}</label>
+            <button type="button" data-command="request">Record time off</button>
+        </div>`;
+        const wrap=html=>`<section id="wfAbsences" aria-label="Absence calendar">${controls}${html}</section>`;
+        if(c.error)return wrap(`<p role="alert">${esc(c.error)}</p>`);
+        if(!c.rows)return wrap('<p role="status">Loading three months…</p>');
+        const booked=r=>["approved","cancel_submitted"].includes(r.status);
+        const pending=r=>["submitted","pending"].includes(r.status);
+        const rows=c.rows.filter(r=>c.status==="all"||(c.status!=="pending"&&booked(r))||(c.status!=="booked"&&pending(r)));
+        const dates=new Map(),left=monthStep(c.month,-1)+"-01",end=monthStep(c.month,2)+"-01";
+        for(const r of rows) {
+            for(let day=r.starts_on>left?r.starts_on:left;day<=r.ends_on&&day<end;day=addDays(day,1)) {
+                if(!dates.has(day))dates.set(day,[]);
+                dates.get(day).push(r);
+            }
+        }
+        const months=[-1,0,1].map(diff=>{
+            const month=monthStep(c.month,diff),first=month+"-01";
+            const spaces=(new Date(first+"T12:00:00Z").getUTCDay()+6)%7;
+            let html="<span></span>".repeat(spaces);
+            for(let day=first;day.slice(0,7)===month;day=addDays(day,1)) {
+                const entries=dates.get(day)||[],count=new Set(entries.map(r=>Number(r.staff_id))).size;
+                const flag=entries.some(booked)?"booked":entries.some(pending)?"pending":"";
+                html+=`<button type="button" data-command="calDay" data-date="${day}" class="${flag}"
+                    tabindex="${c.day===day?0:-1}" aria-pressed="${c.day===day}" aria-label="${day}, ${count} ${count===1?"employee":"employees"}">
+                    ${Number(day.slice(8))}${count?`<b>${count}</b>`:""}</button>`;
+            }
+            return `<div class="wf-month"><h4>${esc(monthTitle(month))}</h4><div class="wf-dates">
+                ${["Mo","Tu","We","Th","Fr","Sa","Su"].map(x=>`<small>${x}</small>`).join("")}${html}</div></div>`;
+        }).join("");
+        const records=(dates.get(c.day)||[]).map(r=>`<li><b>${esc(r.staff_name)}</b> · ${esc(r.paycode)}
+            <small>${esc(kitchen(r.brand_id).name)} · ${esc(r.status.replaceAll("_"," "))} · ${r.starts_on} – ${r.ends_on}</small></li>`).join("");
+        return wrap(`<div class="wf-calendar-body"><div class="wf-months">${months}</div>
+            <div class="wf-day-absences" aria-live="polite"><h4>${esc(labelDay(c.day))}</h4>
+            <ul class="wf-record-list">${records||"<li>No matching requests.</li>"}</ul></div></div>
+            <p class="hint">Day counts show distinct employees. Blue indicates booked leave and amber indicates pending requests. Use arrow keys to move between dates.</p>`);
+    }
+    function updateCalendar(focus=false) {
+        if(!$("wfAbsences"))return;
+        $("wfAbsences").outerHTML=renderAbsence();
+        if(focus)$("wfAbsences").querySelector('[data-command="calDay"][aria-pressed="true"]')?.focus();
+    }
+    function changeCalendar(day,centre=false,focus=false) {
+        if(!calendar||!/^\d{4}-\d{2}-\d{2}$/.test(day)||day<"1001-01-01"||day>"9998-12-31")return;
+        const month=day.slice(0,7);
+        if(centre||month<monthStep(calendar.month,-1)||month>monthStep(calendar.month,1)) {
+            calendar={month,day,status:calendar.status,rows:null,error:"",loading:false,focus};
+        } else calendar.day=day;
+        updateCalendar(focus);
+    }
+    root.addEventListener("keydown",event=>{
+        const date=event.target.closest('[data-command="calDay"]')?.dataset.date;
+        if(!date)return;
+        const delta={ArrowLeft:-1,ArrowRight:1,ArrowUp:-7,ArrowDown:7}[event.key];
+        if(!delta)return;
+        event.preventDefault();
+        changeCalendar(addDays(date,delta),false,true);
+    });
+    const coverageView={day:"",brand:"0",job:"0",step:"60",target:true,scheduled:true};
+    function coverageChart() {
+        const v=coverageView,week=state.datasets[0].week;
+        if(!v.day||monday(v.day)!==week)v.day=week;
+        if(v.brand!=="0"&&!dataset(v.brand))v.brand="0";
+        const slots=coverageSlots(v.day,Number(v.step),Number(v.brand),Number(v.job));
+        const highest=Math.max(1,...slots.map(s=>Math.max(v.target?s.required||0:0,v.scheduled?s.minimum:0)));
+        const peak=Math.max(...slots.map(s=>s.gap));
+        const targeted=slots.some(s=>s.required!==null);
+        const select=(key,title,options)=>`<label>${title}<select data-chart="${key}">${options.map(([id,name])=>
+            `<option value="${esc(id)}" ${String(id)===v[key]?"selected":""}>${esc(name)}</option>`).join("")}</select></label>`;
+        const keys=[["target","Demand"],["scheduled","Scheduled"]];
+        const bars=slots.map((slot,i)=>{
+            const label=slot.label+(slots.length*Number(v.step)!==1440?" UTC"+offset(utcString(slot.start)):"");
+            const detail=`${label} · Demand ${slot.required??"—"} · Scheduled ${slot.minimum} · Gap ${slot.required===null?"—":slot.gap}`;
+            return `<div class="wf-bar-pair" role="img" aria-label="${esc(detail)}" title="${esc(detail)}">
+                ${v.target&&slot.required!==null?`<i class="wf-target" style="height:${100*slot.required/highest}%"></i>`:""}
+                ${v.scheduled?`<i class="wf-assigned" style="height:${100*slot.minimum/highest}%"></i>`:""}
+                ${slot.gap?`<b>${slot.gap}</b>`:""}
+                <span>${i*Number(v.step)%60?"":slot.label}</span></div>`;
+        }).join("");
+        const positions=slots.filter(s=>s.gap>0);
+        return `<section id="wfCoverageChart" aria-label="Coverage chart">
+            <div class="wf-panel-controls">
+            ${select("day","Day",Array.from({length:7},(_,i)=>[addDays(week,i),labelDay(addDays(week,i))]))}
+            ${select("brand","Location",[["0","All loaded"],...state.datasets.map(d=>[d.brand_id,kitchen(d.brand_id).name])])}
+            ${select("job","Job",[["0","All jobs"],...state.boot.roles.map(r=>[r.id,r.name])])}
+            ${select("step","Interval",[["60","1 hour"],["15","15 minutes"]])}
+            ${keys.map(([k,title])=>`<label class="wf-chart-key"><input type="checkbox" data-chart="${k}" ${v[k]?"checked":""}
+                ${v[k]&&(!v.target||!v.scheduled)?"disabled":""}><i class="${k==="target"?"wf-target":"wf-assigned"}"></i>${title}</label>`).join("")}
+            </div>
+            <div class="wf-chart-summary"><strong>${!targeted?"No demand targets for this selection":peak?`Largest gap · ${peak} ${peak===1?"person":"people"}`:"Demand covered"}</strong>
+                <span>Peak demand and minimum staff per interval · ${state.snapshot==="posted"?"Posted shifts":"Working draft"}</span></div>
+            <div class="wf-bars-scroll"><div class="wf-bars" style="--bar-width:${v.step==="60"?37:18}px"><span class="wf-axis">${highest}<span>0</span></span>${bars}</div></div>
+            ${positions.length?`<details class="wf-gaps"><summary>View ${positions.length} intervals with a shortfall</summary>
+                <table class="wf-list"><thead><tr><th>Time</th><th>Peak demand</th><th>Min. staff</th><th>Largest gap</th></tr></thead>
+                <tbody>${positions.map(s=>`<tr><td>${s.label} UTC${offset(utcString(s.start))}</td><td>${s.required}</td><td>${s.minimum}</td><td>${s.gap}</td></tr>`).join("")}</tbody></table></details>`:""}
+            </section>`;
     }
     function renderCoverage() {
-        let out =
+        let out = coverageChart() +
             '<div class="wf-controls"><button class="btn small" data-command="demand">Add staffing demand</button><button class="btn small ghost" data-command="rules">Configure warnings</button></div><p class="hint">Coverage counts assigned work at the minimum staffing point in each demand interval. Open shifts, breaks and pay codes do not count. Transfers count at their destination when visible in the loaded schedules.</p>';
         for (const d of state.datasets) {
             out += `<div class="wf-card"><h3>${esc(kitchen(d.brand_id).name)}</h3><table class="wf-list"><thead><tr><th>Interval / job</th><th>Required</th><th>Minimum scheduled</th><th>Gap</th><th></th></tr></thead><tbody>`;
@@ -842,14 +974,103 @@
         }
         return out;
     }
-    function renderAudit() {
-        return state.datasets
-            .map(
-                (d) =>
-                    `<div class="wf-card wf-audit"><h3>${esc(kitchen(d.brand_id).name)} · Latest 100 events</h3><table class="wf-list"><thead><tr><th>Time</th><th>Manager</th><th>Event</th><th>Changes</th></tr></thead><tbody>${d.audit.map((a) => `<tr><td>${esc(local(a.created_at).replace("T", " "))}</td><td>${esc(a.actor || "Former account")}</td><td>${esc(a.action.replaceAll("_", " "))}${a.entity_id ? " #" + a.entity_id : ""}</td><td><details><summary>Before / after</summary><pre>${esc(JSON.stringify({ before: JSON.parse(a.before_data), after: JSON.parse(a.after_data) }, null, 2))}</pre></details></td></tr>`).join("")}</tbody></table></div>`,
-            )
-            .join("");
+    function recordPanel(type,rows,columns) {
+        const audit=type==="audit";
+        const options=[...new Set(rows.map(r=>r.category))].sort();
+        const kitchens=state.datasets.map(d=>[d.brand_id,kitchen(d.brand_id).name]);
+        const select=(name,title,opts)=>`<label>${title}<select data-log-filter="${name}"><option value="">All</option>
+            ${opts.map(([k,l])=>`<option value="${esc(k)}">${esc(l)}</option>`).join("")}</select></label>`;
+        return `<section class="wf-log-panel wf-card" data-log="${type}">
+          <div class="wf-panel-controls">
+            <label>Search<input type="search" data-log-filter="query" placeholder="${audit?"Employee, editor or change":"Employee, shift or rule"}"></label>
+            ${select("brand","Location",kitchens)}
+            ${select("category",audit?"Event":"Severity",options.map(o=>[o,o]))}
+            <label>${audit?"Edited on":"Shift date"}<input type="date" data-log-filter="day"></label>
+            <button type="button" data-command="clearLog">Reset</button>
+            <button type="button" data-command="refresh">Refresh</button>
+          </div>
+          <div class="wf-log-meta"><strong role="status" data-match-count>${rows.length} of ${rows.length}</strong>
+            <span>${audit?"Latest 100 events per kitchen · all weeks":"Last saved draft · weekly warnings have no shift date"}</span>
+            <details><summary>Columns</summary>${columns.map((c,i)=>`<label><input type="checkbox" data-field-index="${i}" checked>${esc(c)}</label>`).join("")}</details>
+          </div>
+          <div class="wf-log-results"><table class="wf-list"><thead><tr>${columns.map(c=>`<th scope="col">${esc(c)}</th>`).join("")}</tr></thead>
+            <tbody>${rows.map(r=>`<tr data-brand="${Number(r.brand)}" data-day="${esc(r.day)}" data-category="${esc(r.category)}">
+                ${r.cells.map(cell=>`<td>${cell}</td>`).join("")}</tr>`).join("")}</tbody></table>
+            <p data-no-match ${rows.length?"hidden":""}>${audit?"No matching audit events.":"No matching warnings."}</p></div>
+        </section>`;
     }
+    function filterLog(panel) {
+        const read=name=>panel.querySelector(`[data-log-filter="${name}"]`).value;
+        const query=read("query").trim().toLowerCase();
+        const rows=panel.querySelectorAll("tbody tr");
+        let found=0;
+        for(const row of rows) {
+            row.hidden=["day","brand","category"].some(k=>read(k)&&row.dataset[k]!==read(k))||
+                !!query&&!row.textContent.toLowerCase().includes(query);
+            if(!row.hidden)found++;
+        }
+        panel.querySelector("[data-match-count]").textContent=`${found} of ${rows.length}`;
+        panel.querySelector("[data-no-match]").hidden=found>0;
+        const toggles=[...panel.querySelectorAll("[data-field-index]")];
+        const visible=toggles.filter(el=>el.checked).length;
+        for(const toggle of toggles) {
+            toggle.disabled=visible===1&&toggle.checked;
+            const index=Number(toggle.dataset.fieldIndex)+1;
+            panel.querySelectorAll(`tr>:nth-child(${index})`).forEach(cell=>cell.hidden=!toggle.checked);
+        }
+    }
+    function renderRules() {
+        const rows=[];
+        for(const d of state.originals) {
+            const shifts=new Map(d.shifts.map(s=>[Number(s.id),s]));
+            for(const v of d.violations) {
+                const s=shifts.get(Number(v.shift_id));
+                const person=s?.staff_name||d.staff.find(p=>Number(p.id)===Number(v.staff_id))?.name||(s?"Open shift":"—");
+                const date=s?local(s.starts_at).slice(0,10):"";
+                const severity=v.severity||"warning";
+                rows.push({brand:d.brand_id,day:date,category:severity,cells:[
+                    `<span class="wf-severity">${esc(severity)}</span>`,esc(person),esc(kitchen(d.brand_id).name),
+                    s?`<button type="button" class="wf-text-button" data-command="focusDay" data-date="${date}">${date} · ${time(s.starts_at)} · #${Number(s.id)}</button>`:"Whole week",
+                    esc(v.message),
+                ]});
+            }
+        }
+        return recordPanel("rules",rows,["Severity","Employee","Location","Shift","Description"]);
+    }
+    function auditValue(value) {
+        if(typeof value==="string") {
+            try {value=JSON.parse(value);} catch {return value;}
+        }
+        if(value&&typeof value.segments==="string") {
+            try {value={...value,segments:JSON.parse(value.segments)};} catch { /* Keep original historic record. */ }
+        }
+        return value;
+    }
+    function renderAudit() {
+        const rows=[];
+        for(const d of state.datasets) {
+            const people=new Map(d.staff.map(p=>[Number(p.id),p.name]));
+            for(const a of d.audit) {
+                const before=auditValue(a.before_data),after=auditValue(a.after_data);
+                const who=[...new Set([before,after].map(record=>record?.staff_id).filter(Boolean).map(id=>people.get(Number(id))||`ID ${Number(id)}`))];
+                const when=local(a.created_at);
+                const category=a.action.replaceAll("_"," ");
+                const timeRange=r=>r?.starts_at&&r?.ends_at?`${local(r.starts_at).replace("T"," ")} – ${local(r.ends_at).replace("T"," ")}`:"";
+                const times=[...new Set([timeRange(before),timeRange(after)].filter(Boolean))];
+                rows.push({id:Number(a.id),brand:d.brand_id,day:when.slice(0,10),category,cells:[
+                    esc(when.replace("T"," ")),esc(a.actor||"Former account"),esc(kitchen(d.brand_id).name),
+                    esc(who.join(" → ")||"—"),esc(category)+(a.entity_id?" #"+Number(a.entity_id):""),
+                    esc(times.join(" → ")||"—"),
+                    `<details><summary>Before / after</summary><pre>${esc(JSON.stringify({before,after},null,2))}</pre></details>`,
+                ]});
+            }
+        }
+        rows.sort((a,b)=>b.id-a.id);
+        return recordPanel("audit",rows,["Edited","Manager","Location","Employee","Event","Shift or interval","Changes"]);
+    }
+    root.addEventListener("input",e=>{
+        if(e.target.matches("[data-log-filter],[data-field-index]"))filterLog(e.target.closest(".wf-log-panel"));
+    });
     function dialog(title, body, onSubmit) {
         $("wfDialogTitle").textContent = title;
         $("wfDialogBody").innerHTML =
@@ -1778,6 +1999,23 @@
     });
     root.addEventListener("change", (e) => {
         if(state.busy||state.loadingData)return;
+        if(e.target.id==="wfCalendarMonth") {
+            if(e.target.value)changeCalendar(e.target.value+"-01",true);
+            return;
+        }
+        if(e.target.id==="wfCalendarStatus") {
+            calendar.status=e.target.value;
+            updateCalendar();
+            $("wfCalendarStatus").focus({preventScroll:true});
+            return;
+        }
+        if(e.target.dataset.chart) {
+            const key=e.target.dataset.chart;
+            coverageView[key]=e.target.type==="checkbox"?e.target.checked:e.target.value;
+            $("wfCoverageChart").outerHTML=coverageChart();
+            $("wfCoverageChart").querySelector('[data-chart="'+key+'"]').focus({preventScroll:true});
+            return;
+        }
         if(e.target.id==="wfSelectAll"||e.target.matches("[data-row-select]")) {
             const keys=e.target.id==="wfSelectAll" ? scheduleGroups(allShifts()).flatMap(visibleShifts).map(s=>s.brand_id+":"+s.id) : e.target.dataset.rowSelect.split(",").filter(Boolean);
             for(const key of keys)if(e.target.checked)state.selected.add(key);else state.selected.delete(key);
@@ -1806,6 +2044,7 @@
         if(e.target.id==="wfInterval"){state.interval=Number(e.target.value);render();}
         if (e.target.id === "wfDay") {
             state.day = e.target.value;
+            coverageView.day=state.day;
             render();
         }
     });
@@ -2041,6 +2280,16 @@
         const brand=Number(b.dataset.brand),id=Number(b.dataset.id);
         root.querySelectorAll(".wf-menu[open]").forEach(m=>m.open=false);
         if(cmd==="saveDraft")saveDraft().catch(err=>notice(err.message,true));
+        else if(cmd==="clearLog"){
+            const panel=b.closest(".wf-log-panel");
+            panel.querySelectorAll("[data-log-filter]").forEach(input=>input.value="");
+            panel.querySelectorAll("[data-field-index]").forEach(input=>input.checked=true);
+            filterLog(panel);
+        }
+        else if(cmd==="calDay")changeCalendar(b.dataset.date,false,true);
+        else if(cmd==="calToday")changeCalendar(localDateToday(),true,true);
+        else if(cmd==="calRefresh")changeCalendar(calendar.day,true);
+        else if(cmd==="calNext"||cmd==="calPrev")changeCalendar(monthStep(calendar.month,cmd==="calNext"?1:-1)+"-01",true);
         else if(cmd==="dailyMetrics"){state.metrics=!state.metrics;render();}
         else if(cmd==="refresh")discardThen("Refresh schedule",()=>load());
         else if(cmd==="display")displayDialog();
@@ -2050,13 +2299,13 @@
         else if(cmd==="zoom"){state.zoom=b.dataset.value;rememberView();render();}
         else if(cmd==="sort"){state.sort=state.sort==="asc"?"desc":"asc";rememberView();render();}
         else if(cmd==="toggleOpen"){state.openExpanded=!state.openExpanded;render();}
-        else if(cmd==="dock"){state.dock=state.dock===b.dataset.value?"":b.dataset.value;render();}
+        else if(cmd==="dock"){if(b.dataset.value==="coverage"&&state.mode==="day")coverageView.day=state.day;state.dock=state.dock===b.dataset.value?"":b.dataset.value;render();}
         else if(cmd==="expandDock"){state.dockExpanded=!state.dockExpanded;render();}
         else if(cmd==="closeDock"){state.dock="";render();}
         else if(cmd==="undo"){if(state.history.length){state.redo.push(snapshot());restoreSnapshot(state.history.pop());render();}}
         else if(cmd==="redo"){if(state.redo.length){state.history.push(snapshot());restoreSnapshot(state.redo.pop());render();}}
-        else if(cmd==="focusDay"){state.day=b.dataset.date;state.mode="day";render();}
-        else if(cmd==="previousDay"||cmd==="nextDay"){const day=addDays(state.day,cmd==="previousDay"?-1:1);if(monday(day)===$("wfWeek").value){state.day=day;render();}}
+        else if(cmd==="focusDay"){state.day=coverageView.day=b.dataset.date;state.mode="day";render();}
+        else if(cmd==="previousDay"||cmd==="nextDay"){const day=addDays(state.day,cmd==="previousDay"?-1:1);if(monday(day)===$("wfWeek").value){state.day=coverageView.day=day;render();}}
         else if(cmd==="cellAdd"){if(brand)shiftEditor(brand,0,b.dataset.date,Number(b.dataset.staff),Number(b.dataset.job));else forCell("Choose kitchen",{staff:Number(b.dataset.staff)},k=>shiftEditor(k,0,b.dataset.date,Number(b.dataset.staff)));}
         else if(cmd==="copySelected")copySelected(b.dataset.key||"");
         else if(cmd==="pasteCell")placeShift(state.clipboard,state.focusCell,true);
