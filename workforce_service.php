@@ -3,10 +3,11 @@ require_once __DIR__ . "/workforce_domain.php";
 require_once __DIR__ . "/workforce_access.php";
 
 require_once __DIR__ . "/workforce_catalogue.php";
+require_once __DIR__ . "/workforce_planner.php";
 
 class RotaWorkspace
 {
-    use RotaCatalogue;
+    use RotaCatalogue, RotaPlanner;
     private $pdo;
     private $actor;
     private $role;

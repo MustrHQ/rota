@@ -137,6 +137,15 @@ fails(function () use ($tz, $segment) {
     rota_segments(array_fill(0,21,$segment("2026-12-14T10:00","2026-12-14T11:00")), $tz);
 }, "segment limit enforced");
 
+$cap = [["role_id"=>1,"start"=>"08:00","end"=>"11:30"], ["role_id"=>1,"start"=>"12:00","end"=>"14:00"]];
+$targets = [["role_id"=>0,"required_people"=>2,"starts_at"=>"09:00","ends_at"=>"14:00"],
+            ["role_id"=>1,"required_people"=>1,"starts_at"=>"09:00","ends_at"=>"14:00"]];
+$truncated = false;
+$missing = rota_uncovered_ranges($targets,$cap,"09:00","14:00",$truncated);
+ok($missing === [["11:30","12:00",1],["09:00","14:00",0]],"role-specific break cover stays distinct from all-job demand");
+$targets[0]["required_people"]=1000;
+ok(count(rota_uncovered_ranges($targets,$cap,"09:00","14:00",$truncated))===100 && $truncated,"large demand previews are bounded");
+
 if (!getenv("ROTA_TEST_DB")) {
     echo "$passed domain tests passed. MySQL integration not requested.\n";
     exit();
@@ -693,6 +702,71 @@ ok(count($app->data(1,$forecast["day"])["catalogue"]["hourly"][$forecast["day"]]
 $forecast["hourly_sales"]=[];
 $change($app,$forecast,1,$forecast["day"]);
 ok(!$app->data(1,$forecast["day"])["catalogue"]["hourly"], "explicit clear removes only the hourly breakdown");
+// Read-only planning. No application or production staff data is used.
+$cycle = "2027-02-15";
+$preview = function ($opts=[]) use ($app,$cycle) {
+    return $app->suggestions(1,$cycle,$opts+["version"=>$app->data(1,$cycle)["version"]]);
+};
+fails(function () use ($app,$cycle) {
+    $app->suggestions(2,$cycle,["version"=>0]);
+}, "out of scope plan denied");
+fails(function () use ($preview) {
+    $preview(["budget"=>"-1"]);
+}, "negative planning budget rejected");
+fails(function () use ($preview) {
+    $preview(["minimum"=>120,"maximum"=>90]);
+}, "reversed planning duration limits rejected");
+ok(!$preview()["proposals"] && !(int) $pdo->query("SELECT COUNT(*) FROM rota_weeks WHERE week_start='2027-02-15'")->fetchColumn(),"empty preview never materialises a week");
+$openSegment=$segment($cycle."T09:00",$cycle."T13:00");
+$openSegment["profile_id"]=$profile;
+$openJob=["action"=>"save_shift","staff_id"=>0,"role_id"=>1,"segments"=>[$openSegment]];
+$change($app,$openJob,1,$cycle);
+fails(function () use ($preview) {
+    $preview(["version"=>0]);
+}, "planning rejects stale saved version");
+$view = $preview()["proposals"];
+ok(count($view)===1 && $view[0]["staff_id"]===1 && $view[0]["cost"]===5600 && !isset($view[0]["candidates"]), "only qualified candidate and basic wages returned");
+ok(!$preview(["budget"=>"55.99"])["proposals"][0]["staff_id"] && $preview(["budget"=>"56"])["proposals"][0]["staff_id"]===1, "wage cap checked at the penny");
+ok(!$preview(["available"=>1])["proposals"][0]["staff_id"],"explicit availability is optional and enforceable");
+$change($app,["action"=>"availability","staff_id"=>1,"kind"=>"available","start_local"=>$cycle."T09:00","end_local"=>$cycle."T11:00"],1,$cycle);
+$change($app,["action"=>"availability","staff_id"=>1,"kind"=>"preferred_available","start_local"=>$cycle."T11:00","end_local"=>$cycle."T13:00"],1,$cycle);
+ok($preview(["available"=>1])["proposals"][0]["preference"]===1,"adjacent availability records can cover a shift");
+$demand=["action"=>"demand","role_id"=>1,"required_people"=>2,"start_local"=>$cycle."T09:00","end_local"=>$cycle."T13:00"];
+$change($app,$demand,1,$cycle);
+$beforePlanning=$app->data(1,$cycle);
+$plan=$preview(["mode"=>"demand"])["proposals"];
+ok(count($plan)===2 && $plan[0]["id"] && $plan[1]["id"]===0 && $plan[1]["staff_id"]===2, "existing opening reserved before filling residual demand");
+ok($app->data(1,$cycle)===$beforePlanning, "preview preserves versions, drafts, audit and postings");
+$change($app,["action"=>"request","staff_id"=>2,"starts_on"=>$cycle,"ends_on"=>"2027-02-16","paycode"=>"Leave","reason"=>"Private note"],1,$cycle);
+$requestId=(int)$pdo->query("SELECT MAX(id) FROM rota_requests")->fetchColumn();
+$change($app,["action"=>"request_transition","id"=>$requestId,"request_version"=>0,"transition"=>"approve"],1,$cycle);
+ok(!$preview(["mode"=>"demand"])["proposals"][1]["staff_id"],"approved leave blocks a new demand assignment");
+$calendar=$app->absenceCalendar(1,"2027-03");
+ok(in_array($requestId,array_column($calendar,"id")) && !array_key_exists("reason",$calendar[0]),"three-month calendar includes prior month without private reasons");
+ok(!in_array($requestId,array_column($app->absenceCalendar(1,"2027-04"),"id")), "calendar excludes dates outside three months");
+fails(function () use ($app) {
+    $app->absenceCalendar(2,"2027-02");
+}, "calendar respects kitchen scope");
+fails(function () use ($app) {
+    $app->absenceCalendar(1,"2027-13");
+}, "calendar rejects invalid month");
+$elsewhere=["action"=>"save_shift","staff_id"=>1,"role_id"=>1,"segments"=>[$segment($cycle."T06:00",$cycle."T08:00","regular",2)]];
+$change($owner,$elsewhere,2,$cycle);
+ok(!$preview()["proposals"][0]["staff_id"],"cross-area shift with insufficient rest blocks assignment");
+$change($owner,["action"=>"publish","confirmed"=>1],2,$cycle);
+$other=$owner->data(2,$cycle)["shifts"][0]["id"];
+$change($owner,["action"=>"bulk","mode"=>"delete","ids"=>[$other]],2,$cycle);
+ok(!$preview()["proposals"][0]["staff_id"],"active posting still protects rest after draft removal");
+$change($owner,["action"=>"unpublish","confirmed"=>1],2,$cycle);
+$change($app,["action"=>"rules","max_shift_minutes"=>480,"min_rest_minutes"=>660,"max_week_minutes"=>180],1,$cycle);
+ok(!$preview()["proposals"][0]["staff_id"],"weekly working limit restricts suggested assignments");
+$change($app,["action"=>"rules","max_shift_minutes"=>960,"min_rest_minutes"=>660,"max_week_minutes"=>2880],1,$cycle);
+$change($app,["action"=>"availability","staff_id"=>1,"kind"=>"unavailable","start_local"=>$cycle."T12:59","end_local"=>$cycle."T13:30"],1,$cycle);
+ok(!$preview()["proposals"][0]["staff_id"],"one minute of hard unavailability blocks suggestions");
+// Persist a deterministic fixture for the read-only browser review.
+$checkWeek="2027-02-22";
+$change($app,["action"=>"demand","role_id"=>1,"required_people"=>2,"start_local"=>$checkWeek."T09:00","end_local"=>$checkWeek."T13:00"],1,$checkWeek);
+$change($app,["action"=>"save_shift","role_id"=>1,"staff_id"=>0,"segments"=>[$segment($checkWeek."T09:00",$checkWeek."T13:00")]],1,$checkWeek);
 $pdo->exec("DELETE FROM rota_account_areas WHERE admin_id=2");
 $revoked = new RotaWorkspace($pdo, 2, $tz);
 fails(function () use ($revoked) {

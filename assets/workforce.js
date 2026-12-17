@@ -293,7 +293,7 @@
         updateSavedState();
         root.querySelectorAll("#wfFilters input,#wfFilters select,#wfFilters button").forEach(el=>el.disabled=state.busy);
         if(state.snapshot==="posted") {
-            const blocked=["add","paycode","overrideCode","cellCode","multi","bulk","editSelected","deleteSelected","copySelected","pattern","undo","redo"];
+            const blocked=["add","generate","paycode","overrideCode","cellCode","multi","bulk","editSelected","deleteSelected","copySelected","pattern","undo","redo"];
             $("wfContent").querySelectorAll("[data-command]").forEach(b=>{if(blocked.includes(b.dataset.command)) b.disabled=true;});
         }
         if(state.busy) $("wfContent").querySelectorAll("button,select,input,summary").forEach(el=>{if(el.tagName!=="SUMMARY")el.disabled=true;});
@@ -355,7 +355,7 @@
         ${menu("Quick actions", "bolt", menuAction("add","Add shift")+menuAction("paycode","Add pay code")+menuAction("bulk","Assign / unassign / swap")+menuAction("copySelected","Copy selected shift")+menuAction("editSelected","Edit label, job or comments")+menuAction("deleteSelected","Delete selected shifts")+menuAction("request","Record time off")+menuAction("availability","Record availability"))}
         ${tool("display","Show/Hide","eye")}${tool("toggleLayout",state.layout === "gantt" ? "Table view" : "Gantt view",state.layout === "gantt" ? "table" : "gantt")}
         ${menu("Zoom","zoom", [ ["compact","Compact"],["normal","Normal"],["large","Large"]].map(([v,l])=>`<button type="button" data-command="zoom" data-value="${v}" aria-pressed="${state.zoom===v}">${l}</button>`).join(""))}
-        ${menu("Tools","tools",menuAction("publish","Review &amp; post")+menuAction("posting","Manage schedule posting")+menuAction("multi","Multi-edit")+menuAction("pattern","Import weekly pattern")+menuAction("templates","Shift templates")+menuAction("hours","Hours of operation")+menuAction("catalogue","Pay codes &amp; qualifications"))}
+        ${menu("Tools","tools",menuAction("publish","Review &amp; post")+menuAction("posting","Manage schedule posting")+menuAction("generate","Generate schedule")+menuAction("multi","Multi-edit")+menuAction("pattern","Import weekly pattern")+menuAction("templates","Shift templates")+menuAction("hours","Hours of operation")+menuAction("catalogue","Pay codes &amp; qualifications"))}
         ${tool("undo","Undo","undo",state.history.length ? "" : "disabled")}${tool("redo","Redo","redo",state.redo.length ? "" : "disabled")}
         </div><div class="wf-toolgroup wf-tools-end">${menu("Share","share",menuAction("csv","Export schedule CSV")+menuAction("print","Print / PDF"))}${tool("refresh","Refresh","refresh")}${tool("saveDraft",`Save${pending ? " ("+pending+")" : ""}`,"save",!pending || state.snapshot === "posted" ? "disabled" : "")}</div></div>
         <div class="wf-grid-toolbar"><label class="wf-search">Search<input id="wfSearch" aria-label="Search schedule" placeholder="Name, job, code, skill or tag" value="${esc(state.search)}"></label><button type="button" class="wf-text-button" data-command="columns">${icon("columns")} Columns</button><button type="button" class="wf-text-button" data-command="bulk">Selected actions (${state.selected.size})</button><span class="wf-period-label">${esc(labelDay($("wfWeek").value))} – ${esc(labelDay(addDays($("wfWeek").value,6)))}</span>${tool("add","Add shift","plus")}</div>`;
@@ -864,7 +864,7 @@
             try {
                 await onSubmit(new FormData(f), f);
             } catch (err) {
-                $("dialogError").textContent = err.message;
+                if(f===$("wfForm")&&$("wfDialog").open)$("dialogError").textContent = err.message;
             } finally {
                 b.disabled = false;
                 b.removeAttribute("data-saving");
@@ -1280,6 +1280,97 @@
         $("wfForm").elements.template_name.addEventListener("input",updateTimeline);
         updateTimeline();
     }
+    function suggestCover(brand, previous={}) {
+        requireSaved();
+        const data=dataset(brand);
+        const scope=`<p class="wf-scope">${esc(kitchen(brand).name)} · ${esc(data.week)} – ${esc(addDays(data.week,6))} · Saved draft</p>`;
+        dialog("Generate schedule",`${scope}
+            <label>Cover to plan<select name="mode">
+                <option value="open">Fill open shifts</option>
+                <option value="demand">Fill open shifts and cover remaining demand</option>
+            </select></label>
+            <fieldset id="wfGapLimits"><legend>New shifts only</legend>
+                <div class="wf-form-grid"><label>Minimum minutes<input name="minimum" type="number" required min="15" max="360" value="60"></label>
+                <label>Maximum minutes<input name="maximum" type="number" required min="15" max="360" value="360"></label></div>
+                <p>Uses entered staffing targets. Existing openings reserve places even when unfilled. New shifts stay within this week and last up to six hours. Review breaks before posting.</p>
+            </fieldset>
+            <label>After availability preferences<select name="priority"><option value="balance">Balance hours in this kitchen</option><option value="cost">Prefer lower basic wage cost</option></select></label>
+            <label>Maximum additional basic wages (${esc(currency)})<input name="budget" type="number" min="0" max="99999999.99" step="0.01" placeholder="No limit"></label>
+            <label><input type="checkbox" name="available" value="1"> Only use people marked available for the full shift</label>
+            <p>Checks jobs, qualifications, time off, availability, conflicts, rest and configured working limits. Existing assignments stay in place. The next screen lets you choose each change.</p>`,
+            async (form,el)=>{
+                const settings=Object.fromEntries(form);
+                const result=await api({action:"suggest",brand_id:brand,week:data.week,version:data.version,...settings});
+                if(!$("wfDialog").open||el!==$("wfForm"))return;
+                if(data!==dataset(brand)||Number(result.version)!==Number(data.version))throw new Error("This draft changed. Refresh and try again.");
+                reviewCover(brand,data,result,settings,scope);
+            });
+        const el=$("wfForm");
+        for(const [key,value] of Object.entries(previous)) {
+            const input=el.elements.namedItem(key);
+            if(input.type==="checkbox")input.checked=true;
+            else input.value=value;
+        }
+        const limits=()=>{$("wfGapLimits").disabled=$("wfGapLimits").hidden=el.elements.mode.value!=="demand";};
+        el.elements.mode.addEventListener("change",limits);
+        limits();
+        el.querySelector("[type=submit]").textContent="Review suggestions";
+    }
+    function reviewCover(brand,data,result,settings,scope) {
+        const people=new Map(data.staff.map(p=>[Number(p.id),p.name]));
+        const roles=new Map(state.boot.roles.map(r=>[Number(r.id),r.name]));
+        const rows=result.proposals.map((s,index)=>{
+            const person=people.get(Number(s.staff_id));
+            const opening=s.id?data.shifts.find(x=>Number(x.id)===Number(s.id)):null;
+            const label=opening?.label||roles.get(Number(s.role_id))||"Any job";
+            const from=local(s.starts_at),until=local(s.ends_at);
+            const when=labelDay(from.slice(0,10))+" · "+from.slice(11)+"–"+until.slice(11)+(from.slice(0,10)===until.slice(0,10)?"":" +1");
+            const note=s.preference>0?" · Preferred availability":s.preference<0?" · Prefers time off":"";
+            const summary=person?`${person} · ${spanText(s.minutes*60000)} · ${money(s.cost/100)}${note}`:s.reason;
+            return `<li><label class="wf-cover-item">
+                ${person?`<input type="checkbox" name="pick" checked value="${index}">`:"<span aria-hidden='true'>—</span>"}
+                <span><b>${esc(when)}</b><small>${s.id?"Open shift":"New shift"} · ${esc(label)}</small>
+                <span class="${person&&s.preference>=0?"":"wf-cover-caution"}">${esc(summary)}</span></span></label></li>`;
+        });
+        dialog("Review cover",scope+`
+            <button type="button" id="wfRevisePlan" class="btn ghost small">Change settings</button>
+            ${result.truncated?"<p>Preview limited to 100 positions. More shifts may need cover.</p>":""}
+            ${result.skipped?`<p>${Number(result.skipped)} gaps cannot fit your shift lengths.</p>`:""}
+            <div id="wfPlanTotals" role="status"></div>
+            <ul class="wf-record-list">${rows.join("")||"<li>No open shifts or eligible gaps in this scope.</li>"}</ul>
+            <p>Applying puts selected changes into the local draft as one undo step. Save and posting are separate.</p>`,f=>{
+                requireSaved();
+                if(data!==dataset(brand))throw new Error("The schedule changed. Generate new suggestions.");
+                const entries=f.getAll("pick").map(i=>result.proposals[Number(i)]);
+                if(!entries.length)throw new Error("Select a suggestion.");
+                stageChange(()=>{
+                    for(const s of entries) {
+                        const opening=s.id?data.shifts.find(x=>Number(x.id)===Number(s.id)):null;
+                        if(s.id&&(!opening||opening.staff_id))throw new Error("An opening has changed. Refresh the schedule.");
+                        const payload=opening?shiftPayload(opening):{
+                            role_id:s.role_id,
+                            segments:[{type:"regular",brand_id:brand,role_id:s.role_id,
+                                start_local:local(s.starts_at),end_local:local(s.ends_at),
+                                start_offset:offset(s.starts_at),end_offset:offset(s.ends_at)}],
+                        };
+                        stageShift(brand,{...payload,staff_id:s.staff_id});
+                    }
+                });
+            });
+        $("wfRevisePlan").onclick=()=>suggestCover(brand,settings);
+        const form=$("wfForm");
+        const update=()=>{
+            const choices=new FormData(form).getAll("pick").map(i=>result.proposals[Number(i)]);
+            const cost=choices.reduce((sum,s)=>sum+s.cost,0);
+            const minutes=choices.reduce((sum,s)=>sum+s.minutes,0);
+            $("wfPlanTotals").textContent=`${choices.length} selected · ${spanText(minutes*60000)} hours · ${money(cost/100)}`;
+            const submit=form.querySelector("[type=submit]");
+            submit.disabled=!choices.length;
+            submit.textContent="Apply to draft";
+        };
+        form.addEventListener("change",update);
+        update();
+    }
     function multiEdit(brand) {
         const d=dataset(brand),week=d.week,last=addDays(week,6);
         const scope=`<p>${esc(kitchen(brand).name)} · ${week} – ${last} · All draft shifts in this kitchen, independent of grid search.</p>`;
@@ -1578,7 +1669,7 @@
             id = Number(b.dataset.id);
         try {
             root.querySelector(".wf-context-menu")?.remove();
-            if(state.snapshot==="posted"&&["add","paycode","overrideCode","cellCode","multi","bulk","editSelected","deleteSelected","copySelected","pattern","pasteCell","cellAdd","undo","redo"].includes(cmd))throw new Error("Switch to the draft schedule first.");
+            if(state.snapshot==="posted"&&["add","generate","paycode","overrideCode","cellCode","multi","bulk","editSelected","deleteSelected","copySelected","pattern","pasteCell","cellAdd","undo","redo"].includes(cmd))throw new Error("Switch to the draft schedule first.");
             if (plannerCommand(cmd,b)) return;
             if (["publish","pattern","request","availability","demand","rules","forecast","transition","remove_availability","remove_demand"].includes(cmd)) requireSaved();
             if (cmd === "close") $("wfDialog").close();
@@ -1977,6 +2068,7 @@
             const cell={...state.focusCell};
             forCell("Choose kitchen",cell,k=>payCodeEditor(k,cell));
         }
+        else if(cmd==="generate"){requireSaved();pickKitchen("Generate schedule",suggestCover);}
         else if(cmd==="multi")pickKitchen("Choose kitchen for multi-edit",multiEdit);
         else if(cmd==="cellRequest"||cmd==="cellAvailability") {
             requireSaved();

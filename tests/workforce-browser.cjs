@@ -93,6 +93,22 @@ async function run() {
             }
         }
         assert.deepEqual(failures, []);
+        await page.setViewportSize({width:1280,height:840});
+        await page.selectOption("#wfMode","week");
+        await page.fill("#wfWeek","2027-02-22");
+        await page.click('#wfFilters [type="submit"]');
+        await page.locator('[data-cell-date="2027-02-22"]').first().waitFor();
+        await page.locator(".wf-menu summary").filter({hasText:"Tools"}).click();
+        await page.click('[data-command="generate"]');
+        await page.selectOption('#wfForm [name="mode"]',"demand");
+        await page.click('#wfForm [type="submit"]');
+        await page.locator("#wfPlanTotals").waitFor();
+        assert.match(await page.innerText("#wfPlanTotals"),/2 selected · 08:00/);
+        await page.click('#wfForm [type="submit"]');
+        assert.match(await page.innerText("#wfSavedState"),/2 unsaved/);
+        await page.click('[data-command="undo"]');
+        assert(await page.isDisabled('[data-command="saveDraft"]'));
+        console.log("PASS Chrome planning preview with a real opening and residual demand, local apply and undo");
         assert.deepEqual(writes, []);
         assert.deepEqual(errors, []);
         console.log("PASS Chrome: five viewport sizes, pinned employee names, daily intervals, shift drawer and cancellation without schedule writes");

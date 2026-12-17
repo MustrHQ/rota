@@ -54,6 +54,11 @@ try:
     assert request('workforce_api.php?brand_id=2&week=2026-12-14')[0] == 403
     assert request('workforce_api.php', json.dumps({'action': 'publish', 'brand_id': 1, 'week': '2026-12-14', 'version': 0}).encode(), 'application/json')[0] == 403
     assert request('workforce_api.php?brand_id=1&week=2026-12-14')[0] == 200
+    assert request('workforce_api.php?action=suggest&brand_id=2&week=2027-02-22&version=2')[0] == 403
+    assert request('workforce_api.php?action=absence_calendar&brand_id=2&month=2027-02')[0] == 403
+    assert request('workforce_api.php?action=suggest&brand_id=1&week=2027-02-22&version=1')[0] == 409
+    status, plan = request('workforce_api.php?action=suggest&brand_id=1&week=2027-02-22&version=2&mode=demand')
+    assert status == 200 and len(json.loads(plan)['proposals']) == 2
     print('PASS HTTP workflows: login redirect, seven owner-only routes, role scope, cross-area denial, missing CSRF rejection')
     if os.environ.get("ROTA_BROWSER_TEST") == "1":
         subprocess.run(["node", "tests/workforce-browser.cjs"], cwd=root, check=True, timeout=90)

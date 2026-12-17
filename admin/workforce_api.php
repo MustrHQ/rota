@@ -9,6 +9,10 @@ try {
     if ($_SERVER["REQUEST_METHOD"] === "GET") {
         if (($_GET["action"] ?? "") === "bootstrap") {
             $out = $app->bootstrap();
+        } elseif (($_GET["action"] ?? "") === "suggest") {
+            $out = $app->suggestions((int) ($_GET["brand_id"] ?? 0), (string) ($_GET["week"] ?? ""), $_GET);
+        } elseif (($_GET["action"] ?? "") === "absence_calendar") {
+            $out = $app->absenceCalendar((int) ($_GET["brand_id"] ?? 0), (string) ($_GET["month"] ?? ""));
         } else {
             $out = $app->data(
                 (int) ($_GET["brand_id"] ?? 0),

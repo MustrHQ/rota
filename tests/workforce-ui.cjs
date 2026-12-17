@@ -112,6 +112,10 @@ w.fetch = async (url, opt) => {
                   new URL(url, "http://localhost/admin/").searchParams,
               );
     calls.push(p);
+    if(p.action==="suggest")return {ok:true,json:async()=>({version:1,proposals:[
+        {id:2,staff_id:2,role_id:1,starts_at:"2026-12-14 09:00:00",ends_at:"2026-12-14 17:00:00",minutes:480,cost:11200,preference:1},
+        {id:0,staff_id:1,role_id:1,starts_at:"2026-12-15 10:00:00",ends_at:"2026-12-15 12:00:00",minutes:120,cost:2800,preference:0}
+    ]})};
     if(p.action==="save_workspace"&&refuseSave)
         return {ok:false,json:async()=>({error:"Another manager changed this week."})};
     const payload =
@@ -219,6 +223,35 @@ const click = (selector, scope = w.document) => {
         el.dispatchEvent(new w.Event("change",{bubbles:true}));
     };
     const openAssigned=()=>click('[data-shift-key="1:1"] [data-command="edit"]');
+    command("generate");
+    assert.equal($("wfGapLimits").hidden,true);
+    editField(fields().mode,"demand");
+    assert.equal($("wfGapLimits").hidden,false);
+    fields().budget.value="145";
+    await submitForm();
+    assert.match($("wfPlanTotals").textContent,/2 selected · 10:00/);
+    click("#wfRevisePlan");
+    assert.equal(fields().budget.value,"145");
+    await submitForm();
+    command("close");
+    assert.equal(hasPending(),false);
+    command("generate");
+    editField(fields().mode,"demand");
+    await submitForm();
+    click('[name="pick"][value="1"]');
+    assert.match($("wfPlanTotals").textContent,/1 selected · 08:00/);
+    await submitForm();
+    assert.match($("wfSavedState").textContent,/1 unsaved/);
+    command("undo");
+    assert.equal(hasPending(),false);
+    command("generate");
+    editField(fields().mode,"demand");
+    await submitForm();
+    await submitForm();
+    assert.match($("wfSavedState").textContent,/2 unsaved/);
+    command("undo");
+    assert.equal(hasPending(),false);
+    assert.equal(posts().length,0);
     command("catalogue");
     assert.match($("wfForm").textContent,/Kitchen lead/);
     assert.equal($("wfForm").querySelector("[data-setup]"),null);

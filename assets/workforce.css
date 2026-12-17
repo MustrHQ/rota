@@ -788,3 +788,10 @@ body.admin.has-side.workforce-page {display:block;background:#fff;font-family:Ar
     #workforce .wf-grid-wrap[data-interval] .wf-daily.wf-gantt {min-width:0!important;}
     #workforce .wf-clock-line {display:none;}
 }
+
+/* The cover review uses the same drawer and action footer as a manual shift. */
+#workforce #wfPlanTotals {margin-top:12px;border-left:3px solid var(--wf-navy);background:#edf3fc;color:#01216c;padding:11px;font-weight:600;font-variant-numeric:tabular-nums;}
+#workforce .wf-dialog .wf-cover-item {display:flex;align-items:baseline;gap:8px;line-height:1.55;cursor:pointer;}
+#workforce .wf-cover-item small {display:block;color:#53657b;}
+#workforce .wf-cover-caution {color:#92420d;}
+#workforce .wf-record-list .wf-cover-item input {flex-shrink:0;}
