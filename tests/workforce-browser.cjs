@@ -101,9 +101,16 @@ async function checkSharing(page,range) {
         assert(x>=edge && x+w<edge+88 && y+h<561,"Every complete time must fit the printed day cell");
     }
     async function save(selector) {
-        const download=page.waitForEvent("download");
-        await preview.locator(selector).first().click();
-        return require("node:fs").readFileSync(await (await download).path());
+        try {
+            const [download]=await Promise.all([
+                page.waitForEvent("download",{timeout:15000}),
+                preview.locator(selector).first().click()
+            ]);
+            return require("node:fs").readFileSync(await download.path());
+        } catch(error) {
+            console.error("Download failed",selector,await preview.locator('[role="status"]').textContent());
+            throw error;
+        }
     }
     const pdf=await save('[data-action="pdf"]');
     assert(pdf.toString("ascii",0,8)==="%PDF-1.4" && pdf.includes(Buffer.from(range).toString("hex")));

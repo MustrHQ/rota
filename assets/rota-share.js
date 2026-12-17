@@ -155,6 +155,8 @@
 
     // Reuse the two polygon paths of the bundled MustrHQ wordmark, without loading remote images.
     const logoScale=.053;
+    const familyFor=font=>font==="time"?"'Courier New',Courier,monospace":"Arial,Helvetica,sans-serif";
+    const textFont=(font,size)=>(font==="normal"?"400 ":"700 ")+size+"px "+familyFor(font);
     function svgPage(page,logo) {
         const escape=s=>s.replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll(">","&gt;");
         const content=page.map(item=>{
@@ -163,7 +165,7 @@
             if (item.kind==="logo") return `<g transform="translate(${left} 16) scale(${logoScale}) translate(-218 -199)">`+
                 logo.map((d,i)=>`<path d="${d}" fill-rule="evenodd" fill="${i?ink:navy}"/>`).join("")+"</g>";
             const anchor={left:"start",center:"middle",right:"end"}[align];
-            const family=font==="time"?"'Courier New',Courier,monospace":"Arial,Helvetica,sans-serif";
+            const family=familyFor(font);
             return `<text x="${x}" y="${y}" font-family="${family}" font-size="${size}" font-weight="${font==="normal"?400:700}" fill="${fill}" text-anchor="${anchor}">${escape(value)}</text>`;
         }).join("");
         return `<svg xmlns="http://www.w3.org/2000/svg" width="2526" height="1785" viewBox="0 0 ${width} ${height}">${content}</svg>`;
@@ -232,27 +234,46 @@
 
     function download(blob,name) {
         const link=document.createElement("a");
-        link.href=URL.createObjectURL(blob);
+        link.href=typeof blob==="string"?blob:URL.createObjectURL(blob);
         link.download=name;
         document.body.append(link);
         link.click();
         link.remove();
-        setTimeout(()=>URL.revokeObjectURL(link.href),30000);
+        if(typeof blob!=="string") setTimeout(()=>URL.revokeObjectURL(link.href),30000);
     }
-    async function jpg(svg) {
-        const url=URL.createObjectURL(new Blob([svg],{type:"image/svg+xml;charset=utf-8"}));
-        try {
-            const image=new Image();
-            image.src=url;
-            await image.decode();
-            const canvas=document.createElement("canvas");
-            canvas.width=2526;
-            canvas.height=1785;
-            canvas.getContext("2d").drawImage(image,0,0,canvas.width,canvas.height);
-            const blob=await new Promise(resolve=>canvas.toBlob(resolve,"image/jpeg",.97));
-            if(!blob) throw Error("Could not create the JPG. Please use the PDF instead.");
-            return blob;
-        } finally { URL.revokeObjectURL(url); }
+
+    // Draw in the original click handler so mobile browsers keep the download gesture.
+    function jpg(page,logo) {
+        const canvas=document.createElement("canvas");
+        canvas.width=width*3;
+        canvas.height=height*3;
+        const painter=canvas.getContext("2d");
+        painter.scale(3,3);
+        for(const item of page) {
+            const {x,y,fill,size,font,value,align}=item;
+            if(item.kind==="logo") {
+                painter.save();
+                painter.translate(left,16);
+                painter.scale(logoScale,logoScale);
+                painter.translate(-218,-199);
+                logo.forEach((path,i)=>{
+                    painter.fillStyle=i?ink:navy;
+                    painter.fill(new Path2D(path),"evenodd");
+                });
+                painter.restore();
+                continue;
+            }
+            painter.fillStyle=fill;
+            if(item.kind==="rect") painter.fillRect(x,y,item.w,item.h);
+            else {
+                painter.font=textFont(font,size);
+                painter.textAlign=align;
+                painter.fillText(value,x,y,font==="time"?80:width);
+            }
+        }
+        const result=canvas.toDataURL("image/jpeg",.97);
+        if(!result.startsWith("data:image/jpeg")) throw Error("Could not create the JPG. Please use the PDF instead.");
+        return result;
     }
 
     function show(options) {
@@ -311,9 +332,9 @@
                 save.type="button";
                 save.textContent=drawings.length===1?"Download JPG":`Download JPG · Page ${index+1}`;
                 const svg=svgPage(page,config.logo);
-                save.onclick=async()=>{
+                save.onclick=()=>{
                     save.disabled=true;
-                    try { download(await jpg(svg),filename+`-${index+1}.jpg`); }
+                    try { download(jpg(page,config.logo),filename+`-${index+1}.jpg`); }
                     catch(error) { status.textContent=error.message; }
                     finally { save.disabled=false; }
                 };
