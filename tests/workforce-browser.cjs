@@ -42,6 +42,28 @@ async function checkLayout(page, width, height) {
     console.log("Shift editor", width, drawer);
     assert(drawer.left >= 0 && drawer.right === width && drawer.overflow <= 1, "Drawer should fit the screen");
     assert(drawer.buttonsBottom <= height + 1, "Actions should be visible");
+    if(width===1440||width===390) {
+        await editor.locator(".wf-template-search summary").click();
+        await editor.locator("#wfTemplateQuery").fill("morning");
+        await editor.locator('[data-command="templateLoad"]').click();
+        assert.equal(await editor.locator('[name="staff_id"]').inputValue(),"1");
+        await editor.locator(".wf-break-box summary").first().click();
+        await editor.locator(".wf-break-time").first().fill("12:00");
+        await editor.locator('[data-command="splitBreak"]').first().click();
+        const boundary=editor.locator('[data-boundary="0"]');
+        await boundary.scrollIntoViewIfNeeded();
+        const position=await boundary.boundingBox();
+        const track=await editor.locator(".wf-span-track").boundingBox();
+        const x=position.x+position.width/2,y=position.y+position.height/2;
+        await page.mouse.move(x,y);
+        await page.mouse.down();
+        await page.mouse.move(x-track.width*15/480,y,{steps:5});
+        await page.mouse.up();
+        assert.match(await editor.locator("#wfSpan").innerText(),/Break 00:45/);
+        await boundary.press("Shift+ArrowRight");
+        assert.match(await editor.locator("#wfSpan").innerText(),/Break 00:30/);
+        console.log("PASS Chrome template and pointer / keyboard break adjustment",width);
+    }
     await editor.locator('[data-command="close"]').click();
     assert(await page.isDisabled('[data-command="saveDraft"]'), "Cancelling must leave no pending changes");
     await page.selectOption("#wfMode","day");

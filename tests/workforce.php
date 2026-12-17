@@ -763,10 +763,36 @@ ok(!$preview()["proposals"][0]["staff_id"],"weekly working limit restricts sugge
 $change($app,["action"=>"rules","max_shift_minutes"=>960,"min_rest_minutes"=>660,"max_week_minutes"=>2880],1,$cycle);
 $change($app,["action"=>"availability","staff_id"=>1,"kind"=>"unavailable","start_local"=>$cycle."T12:59","end_local"=>$cycle."T13:30"],1,$cycle);
 ok(!$preview()["proposals"][0]["staff_id"],"one minute of hard unavailability blocks suggestions");
+$planWeek = "2027-03-01";
+$planHere = function ($options=[]) use ($app,$planWeek) {
+    return $app->suggestions(1,$planWeek,$options+["version"=>$app->data(1,$planWeek)["version"],"mode"=>"demand"]);
+};
+$change($app,["action"=>"demand","role_id"=>2,"required_people"=>1,"start_local"=>$planWeek."T08:00","end_local"=>$planWeek."T16:00"],1,$planWeek);
+$noRole = $planHere()["proposals"];
+ok(count($noRole)===2 && $noRole[0]["minutes"]===240 && !$noRole[0]["staff_id"] && !$noRole[1]["staff_id"],"long gaps split evenly and never receive employees missing the job");
+$tooShort=$planHere(["minimum"=>300]);
+ok(!$tooShort["proposals"] && $tooShort["skipped"]===1,"unsplittable gaps are reported");
+$change($app,["action"=>"demand","role_id"=>1,"required_people"=>1,"start_local"=>"2027-03-02T09:00","end_local"=>"2027-03-02T13:00"],1,$planWeek);
+$pdo->exec("UPDATE staff SET hourly_rate=12 WHERE id=2");
+$change($app,["action"=>"save_shift","role_id"=>1,"staff_id"=>2,"segments"=>[$segment("2027-03-04T09:00","2027-03-04T11:00")]],1,$planWeek);
+$picked = static function ($plan) {
+    return array_values(array_filter(array_column($plan["proposals"],"staff_id")));
+};
+ok($picked($planHere())===[1] && $picked($planHere(["priority"=>"cost"]))===[2], "balancing hours and reducing cost make different choices");
+$change($app,["action"=>"availability","staff_id"=>2,"kind"=>"preferred_unavailable","start_local"=>"2027-03-02T09:00","end_local"=>"2027-03-02T13:00"],1,$planWeek);
+ok($picked($planHere(["priority"=>"cost"]))===[1],"availability preferences take priority over basic wages");
+$pdo->exec("UPDATE staff SET hourly_rate=14 WHERE id=2");
+$expiredDay="2028-01-03";
+$expired=$segment($expiredDay."T09:00",$expiredDay."T12:00");
+$expired["profile_id"]=$profile;
+$change($app,["action"=>"save_shift","staff_id"=>0,"role_id"=>1,"segments"=>[$expired]],1,$expiredDay);
+ok(!$app->suggestions(1,$expiredDay,["version"=>1])["proposals"][0]["staff_id"], "expired certification does not qualify a person for an opening");
 // Persist a deterministic fixture for the read-only browser review.
 $checkWeek="2027-02-22";
 $change($app,["action"=>"demand","role_id"=>1,"required_people"=>2,"start_local"=>$checkWeek."T09:00","end_local"=>$checkWeek."T13:00"],1,$checkWeek);
 $change($app,["action"=>"save_shift","role_id"=>1,"staff_id"=>0,"segments"=>[$segment($checkWeek."T09:00",$checkWeek."T13:00")]],1,$checkWeek);
+$capped = $app->suggestions(1,$checkWeek,["version"=>2,"mode"=>"demand","budget"=>"70"]);
+ok(count($picked($capped))===1 && !$capped["proposals"][1]["staff_id"], "additional wage limit is shared across all proposed changes");
 $pdo->exec("DELETE FROM rota_account_areas WHERE admin_id=2");
 $revoked = new RotaWorkspace($pdo, 2, $tz);
 fails(function () use ($revoked) {

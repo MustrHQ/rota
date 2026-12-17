@@ -94,7 +94,7 @@ const base = {
     },
     forecasts: [{day:"2026-12-14",forecast_sales:100,opens_at:"09:00",closes_at:"17:00"}],
     sales_history:[{day:"2026-12-07",actual_sales:80},{day:"2026-11-30",actual_sales:120},{day:"2026-12-08",actual_sales:300}],
-    templates: [],
+    templates: [{id:17,name:"Late opening",payload:JSON.stringify({role_id:1,label:"Late",comments:"Example",segments:[{type:"regular",brand_id:1,role_id:1,start_local:"2026-12-07T12:30",end_local:"2026-12-07T19:30"}]})}],
     audit: [{id:5,actor:"Example manager",created_at:"2026-12-14 09:00:00",action:"save_shift",entity_id:1,before_data:"null",after_data:JSON.stringify({staff_id:1,starts_at:"2026-12-14 09:00:00",ends_at:"2026-12-14 17:00:00",segments:"[]",label:"<b>Opening</b>"})}],
     actuals: [],
 };
@@ -447,6 +447,25 @@ const click = (selector, scope = w.document) => {
     command("splitBreak");
     assert.equal(f.querySelectorAll(".wf-segment").length,3);
     assert.match($("wfSpan").textContent,/08:00.*Paid 07:30.*Break 00:30/);
+    const adjust=(i,key,shiftKey=false)=>$("wfSpan").querySelector('[data-boundary="'+i+'"]').dispatchEvent(new w.KeyboardEvent("keydown",{key,shiftKey,bubbles:true,cancelable:true}));
+    assert.equal($("wfSpan").querySelectorAll('[role="slider"]').length,2);
+    adjust(0,"ArrowRight",true);
+    assert.match($("wfSpan").textContent,/Paid 07:45.*Break 00:15/);
+    assert.equal(f.querySelectorAll("[name=end_local]")[0].value,"2026-12-19T12:15");
+    assert.equal(f.querySelectorAll("[name=start_local]")[1].value,"2026-12-19T12:15");
+    adjust(1,"ArrowRight");
+    assert.match($("wfSpan").textContent,/Paid 07:44.*Break 00:16/);
+    adjust(0,"End");
+    assert.match($("wfSpan").textContent,/Break 00:01/);
+    $("wfTemplateQuery").value="missing";
+    $("wfTemplateQuery").dispatchEvent(new w.Event("input",{bubbles:true}));
+    assert.equal(f.querySelector('[data-command="templateLoad"]').disabled,true);
+    $("wfTemplateQuery").value="late";
+    $("wfTemplateQuery").dispatchEvent(new w.Event("input",{bubbles:true}));
+    command("templateLoad");
+    assert.equal(f.querySelector("[name=start_local]").value,"2026-12-19T12:30");
+    assert.equal(f.elements.staff_id.value,"2");
+    assert.equal(f.elements.label.value,"Late");
     command("close");
     assert.equal(hasPending(),false);
     assert.equal(posts().length,0);

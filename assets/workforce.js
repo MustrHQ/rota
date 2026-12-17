@@ -1160,12 +1160,79 @@
             const span=segs.at(-1).b-segs[0].a,paid=segs.reduce((total,s)=>total+(compensated(s)?s.b-s.a:0),0);
             const breaks=segs.reduce((total,s)=>total+(s.type==="break"?s.b-s.a:0),0);
             if(span>86400000||breaks===span)throw new Error("Include work or a pay code and stay within 24 hours.");
-            panel.innerHTML=`<strong>${segs[0].start_local.slice(11)}–${segs.at(-1).end_local.slice(11)}${segs[0].start_local.slice(0,10)!==segs.at(-1).end_local.slice(0,10)?" +1":""} [${spanText(span)}]</strong><span>Paid ${spanText(paid)} · Break ${spanText(breaks)}</span><div class="wf-span-track">${segs.map(s=>`<i class="${s.type}" style="width:${100*(s.b-s.a)/span}%" title="${s.type} ${spanText(s.b-s.a)}"></i>`).join("")}</div>`;
+            panel.innerHTML=`<strong>${segs[0].start_local.slice(11)}–${segs.at(-1).end_local.slice(11)}${segs[0].start_local.slice(0,10)!==segs.at(-1).end_local.slice(0,10)?" +1":""} [${spanText(span)}]</strong><span>Paid ${spanText(paid)} · Break ${spanText(breaks)}</span><div class="wf-span-track" data-minutes="${span/60000}">${segs.map(s=>`<i class="${s.type}" style="width:${100*(s.b-s.a)/span}%" title="${s.type} ${spanText(s.b-s.a)}"></i>`).join("")}${timelineHandles(segs,span)}</div>
+                ${segs.length>1?'<small class="wf-boundary-hint">Drag a boundary in five-minute steps. Arrow keys adjust one minute.</small>':""}`;
             rows.forEach((row,i)=>row.querySelector(".wf-segment-length").textContent=spanText(segs[i].b-segs[i].a));
         }catch(err){
             panel.textContent=err.message;
             rows.forEach(row=>row.querySelector(".wf-segment-length").textContent="");
         }
+    }
+    // An internal boundary writes both sides together, preserving each segment's other fields.
+    function timelineHandles(segments,span) {
+        const start=segments[0].a;
+        return segments.slice(1).map((s,index)=>{
+            const previous=segments[index];
+            const minute=t=>(t-start)/60000;
+            const label=`${previous.type} to ${s.type} · ${s.start_local.replace("T"," ")} UTC${offset(utcString(s.a))}`;
+            return `<button type="button" class="wf-boundary" role="slider" data-boundary="${index}"
+                style="left:${100*(s.a-start)/span}%" title="${esc(label)}" aria-label="Boundary ${index+1}, ${esc(previous.type)} to ${esc(s.type)}"
+                aria-valuemin="${minute(previous.a)+1}" aria-valuemax="${minute(s.b)-1}" aria-valuenow="${minute(s.a)}"
+                aria-valuetext="${esc(label)}" data-start="${start}"></button>`;
+        }).join("");
+    }
+    function installTimeline(panel) {
+        const handle=i=>panel.querySelector(`[data-boundary="${i}"]`);
+        const move=(i,minute)=>{
+            const button=handle(i);
+            if(!button)return;
+            const min=Number(button.getAttribute("aria-valuemin")),max=Number(button.getAttribute("aria-valuemax"));
+            const value=Math.max(min,Math.min(max,minute));
+            const stamp=utcString(Number(button.dataset.start)+value*60000);
+            const rows=$("segments").children;
+            for(const [row,key] of [[rows[i],"end"],[rows[i+1],"start"]]) {
+                row.querySelector(`[name="${key}_local"]`).value=local(stamp);
+                row.querySelector(`[name="${key}_offset"]`).value=offset(stamp);
+                delete row.dataset.autoDay;
+            }
+            updateTimeline();
+            const current=handle(i);
+            if(current) {
+                current.focus({preventScroll:true});
+                panel.querySelector(".wf-boundary-hint").textContent=current.getAttribute("aria-valuetext");
+            }
+        };
+        panel.addEventListener("keydown",event=>{
+            const button=event.target.closest("[data-boundary]");
+            if(!button)return;
+            const delta={ArrowRight:1,ArrowLeft:-1,ArrowUp:1,ArrowDown:-1}[event.key];
+            if(!delta&&event.key!=="Home"&&event.key!=="End")return;
+            event.preventDefault();
+            const minute=Number(button.getAttribute("aria-valuenow"));
+            move(Number(button.dataset.boundary),delta?minute+delta*(event.shiftKey?15:1):event.key==="Home"?-Infinity:Infinity);
+        });
+        let drag;
+        panel.addEventListener("pointerdown",event=>{
+            const button=event.target.closest("[data-boundary]");
+            if(!button||event.button!==0||drag)return;
+            event.preventDefault();
+            const bar=button.parentElement;
+            drag={id:event.pointerId,i:Number(button.dataset.boundary),start:event.clientX,
+                minutes:Number(button.getAttribute("aria-valuenow")),ratio:Number(bar.dataset.minutes)/bar.getBoundingClientRect().width};
+            panel.setPointerCapture(event.pointerId);
+        });
+        panel.addEventListener("pointermove",event=>{
+            if(!drag||drag.id!==event.pointerId)return;
+            const step=event.shiftKey?1:5;
+            const minute=drag.minutes+step*Math.round((event.clientX-drag.start)*drag.ratio/step);
+            const button=handle(drag.i);
+            if(button&&Number(button.getAttribute("aria-valuenow"))!==minute)move(drag.i,minute);
+        });
+        panel.addEventListener("pointercancel",event=>{
+            if(drag?.id===event.pointerId)move(drag.i,drag.minutes);
+            drag=null;
+        });
+        panel.addEventListener("lostpointercapture",()=>{drag=null;});
     }
     function splitForBreak(b) {
         const row=b.closest(".wf-segment"),source=readSegments(row.parentElement)[[...row.parentElement.children].indexOf(row)];
@@ -1472,7 +1539,12 @@
               ];
         dialog(
             s ? "Edit shift" : "Add shift",
-            `<div id="wfSpan" aria-live="polite"></div><div class="wf-form-grid"><label>Employee${staffSelect(d, s?.staff_id || staff)}</label><label>Job${roleSelect(s?.role_id||job)}</label><label>Label<input name="label" maxlength="80" value="${esc(s?.label || "")}"></label><label>Comments<textarea name="comments" maxlength="2000">${esc(s?.comments || "")}</textarea></label></div><div class="wf-controls"><select id="templateChoice"><option value="">Use saved template…</option>${d.templates.map((t) => `<option value="${t.id}">${esc(t.name)}</option>`).join("")}</select><button type="button" class="btn small ghost" data-command="templateLoad">Load template</button></div><p class="hint">Segments must follow consecutively. Break segments are unpaid. Transfers require access to the destination and an employee/job assignment there.</p><div id="segments">${segments.map(g=>segmentHTML(g,brand)).join("")}</div><button type="button" class="btn small ghost" data-command="addSegment">Add segment</button>${breakOptions()}<label style="margin-top:14px">Repeat for consecutive days in this week<input name="repeat_days" type="number" value="1" min="1" max="7" required></label><label style="margin-top:14px">Save as a template instead (optional name)<input name="template_name" maxlength="80"></label>`,
+            `<div id="wfSpan" aria-live="polite"></div><div class="wf-form-grid"><label>Employee${staffSelect(d, s?.staff_id || staff)}</label><label>Job${roleSelect(s?.role_id||job)}</label><label>Label<input name="label" maxlength="80" value="${esc(s?.label || "")}"></label><label>Comments<textarea name="comments" maxlength="2000">${esc(s?.comments || "")}</textarea></label></div><details class="wf-template-search"><summary>Use a saved template (${d.templates.length})</summary>
+                ${d.templates.length?`<label>Search templates<input type="search" id="wfTemplateQuery" autocomplete="off"></label>
+                <label>Shift template<select id="templateChoice" size="4">${d.templates.map((t) => `<option value="${t.id}">${esc(t.name)}</option>`).join("")}</select></label>
+                <button type="button" class="btn small ghost" data-command="templateLoad" disabled>Load template</button>
+                <p class="hint">Loading replaces the times, job, label and comments in this form.</p>`:"<p>No templates saved in this kitchen.</p>"}
+                </details><p class="hint">Segments must follow consecutively. Break segments are unpaid. Transfers require access to the destination and an employee/job assignment there.</p><div id="segments">${segments.map(g=>segmentHTML(g,brand)).join("")}</div><button type="button" class="btn small ghost" data-command="addSegment">Add segment</button>${breakOptions()}<label style="margin-top:14px">Repeat for consecutive days in this week<input name="repeat_days" type="number" value="1" min="1" max="7" required></label><label style="margin-top:14px">Save as a template instead (optional name)<input name="template_name" maxlength="80"></label>`,
             async (f, form) => {
                 const segs=readSegments(form);
                 const p = {
@@ -1497,6 +1569,19 @@
             },
         );
         $("wfDialogBody").dataset.brand = brand;
+        installTimeline($("wfSpan"));
+        if($("wfTemplateQuery")) {
+            const picker=$("templateChoice"),button=$("wfForm").querySelector("[data-command=templateLoad]");
+            $("wfTemplateQuery").oninput=e=>{
+                const query=e.target.value.trim().toLowerCase();
+                const matches=d.templates.filter(t=>t.name.toLowerCase().includes(query));
+                picker.innerHTML=matches.map(t=>`<option value="${t.id}">${esc(t.name)}</option>`).join("")||'<option disabled>No matching templates</option>';
+                if(matches.length===1)picker.selectedIndex=0;
+                button.disabled=!picker.value;
+            };
+            $("wfTemplateQuery").onkeydown=e=>{if(e.key==="Enter"){e.preventDefault();if(!button.disabled)button.click();}};
+            picker.onchange=()=>{button.disabled=!picker.value;};
+        }
         $("wfForm").addEventListener("change",shiftEditorChange);
         $("wfForm").elements.template_name.addEventListener("input",updateTimeline);
         updateTimeline();

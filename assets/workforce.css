@@ -871,3 +871,13 @@ body.admin.has-side.workforce-page {display:block;background:#fff;font-family:Ar
 #workforce .wf-log-results th {white-space:nowrap;}
 #workforce .wf-log-results pre {font-size:11px;max-width:410px;max-height:210px;white-space:pre-wrap;overflow-wrap:anywhere;overflow:auto;}
 #workforce .wf-severity {color:#853d08;text-transform:capitalize;font-weight:bold;}
+
+#workforce .wf-template-search {border-block:1px solid #dbe2ec;margin:6px 0 12px;padding:9px 0;}
+#workforce .wf-template-search summary {cursor:pointer;font-size:12px;color:#01216c;}
+#workforce .wf-template-search[open] summary {margin-bottom:10px;}
+#workforce .wf-template-search select {height:auto;}
+#workforce .wf-span-track {position:relative;margin:7px 0 4px;}
+#workforce .wf-span-track .wf-boundary {position:absolute;top:50%;transform:translate(-50%,-50%);width:12px;height:24px;padding:0;margin:0;border:1px solid #01216c;background:#fff;border-radius:4px;cursor:ew-resize;touch-action:none;z-index:1;box-shadow:0 1px 3px #10265333;}
+#workforce .wf-boundary::before {content:"";position:absolute;inset:6px 3px;border-inline:1px solid #01216c;}
+#workforce .wf-span-track .wf-boundary:is(:focus,:hover) {outline:2px solid #448cee;outline-offset:1px;z-index:2;}
+#workforce .wf-boundary-hint {font-size:11px;min-height:15px;color:#475b75;line-height:1.35;}

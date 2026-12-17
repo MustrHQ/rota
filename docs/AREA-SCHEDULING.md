@@ -25,7 +25,7 @@ Choose an area, kitchen scope and week. Group by employee, job or kitchen. Use t
 
 Use **Add shift** or a day-cell plus button. Choose an employee or leave the shift open, set a job, label and comments, and enter consecutive regular/break/transfer segments. Breaks are unpaid. Transfers require access to the destination kitchen and employee/job eligibility there. Repeat a shift across consecutive days within the same selected week. If any repeated shift is invalid, the whole save rolls back.
 
-Use **Insert a break** in a work segment to choose its start and length. The editor splits that segment into work, break and work, and shows the full span and paid time separately. You can insert additional segments before or after the current one.
+Use **Insert a break** in a work segment to choose its start and length. The editor splits that segment into work, break and work, and shows the full span and paid time separately. You can insert additional segments before or after the current one. Drag a boundary in the timeline to move the shared end and start by five-minute steps. Use the arrow keys for one minute or Shift and an arrow for fifteen. Each adjacent segment must retain at least a minute. The full shift span stays fixed.
 
 **Apply to draft** stages shift edits in the current browser tab. Cancel closes an editor without adding its contents. Undo and Redo cover up to 30 local steps. Save writes pending shifts as a single transaction, without posting. A failed save keeps the edits available for review. Refresh or changing scope prompts before discarding them. Templates, availability, demand, imported patterns and time-off actions have their own saves and must wait until staged shifts have been saved or discarded.
 
@@ -49,9 +49,20 @@ Use **Select columns** to show profiles and weekly totals in hours and minutes. 
 
 ### Templates and recurring patterns
 
-To save the form as a reusable template instead of creating a shift, enter a template name. Templates are kitchen-scoped. Loading one keeps the selected date and shifts its segment dates accordingly; review it before saving.
+To save the form as a reusable template instead of creating a shift, enter a template name. Templates are kitchen-scoped. Expand **Use a saved template** and search by name. Loading a template keeps the selected employee and date. Review its job, segment times, label and notes before applying the change.
 
 **Import weekly pattern** materialises existing recurring patterns into an empty dated draft week. All imported patterns need end times. This does not change recurring attendance patterns. Changes in the new workspace do not automatically change the old late/no-show calculations, which continue to use the recurring pattern until a future integration replaces that logic.
+
+### Generate a schedule
+
+Choose **Tools → Generate schedule** from the draft grid. The preview reads a single kitchen's saved week. Save or discard other staged edits before running it.
+
+1. Choose **Fill open shifts** to match employees to existing vacancies. Include remaining demand to propose additional regular shifts for uncovered staffing targets. Open shifts already reserve positions, even if nobody is eligible. The planner works within one week and splits longer gaps evenly to fit your minimum and maximum lengths. It reports gaps that cannot be split. It never extends existing shifts.
+2. Choose balanced hours or lower basic wage costs. A blank wage limit leaves the preview uncapped. A zero limit allows no additional paid cost. The limit applies to the whole proposal, rounded per shift to the nearest penny. It excludes premiums, employer costs and the cost of the existing schedule.
+3. Optionally require recorded availability throughout each shift. Hard unavailability and approved leave always block suggestions. Preferred availability influences the order of choices. A preference for time off can still result in a suggestion and is marked for review.
+4. Review each proposed employee, time, cost and job. Deselect suggestions to leave those gaps unchanged. **Apply to draft** stages the selected changes together. A single **Undo** reverses the batch. Neither preview nor Apply saves or posts a schedule.
+
+The planner matches existing vacancies before new shifts. It considers positions with fewer eligible employees first. It checks role, transfer, certification, rest, overlap, maximum shift duration and kitchen weekly hours against the saved data and earlier proposals. It also checks conflicting work and active postings in other weeks and locations without showing their details. The matching order is a heuristic. It cannot guarantee maximum coverage or minimum cost. The preview is limited to 100 positions. Check breaks and review any remaining gaps before posting. New demand shifts are limited to six hours and contain no automatic break. Opening times, sales estimates and weekly budget figures do not create demand targets.
 
 ### Bulk actions
 
@@ -83,6 +94,13 @@ Configure shift-duration, rest and per-kitchen weekly-hour warning thresholds. T
 
 Enter forecast sales, actual sales, forecast/budget hours, wage budgets and opening times manually. Scheduled and worked hours/costs are calculated from the loaded dated shifts and kitchen-tagged timecards. Open timecards count to now. Basic wages use stored hourly rates and exclude payroll premiums, employer costs and unrecorded breaks. This is not an automatic forecasting or payroll engine.
 
+### Planner panels
+
+- **Coverage** compares peak demand with minimum assigned staff for a selected day, kitchen and job. Select hourly or quarter-hour intervals. Switch the two series on or off, keeping at least one visible. The gap list shows the largest simultaneous shortfall in each interval. The job filter uses targets for that specific job. The chart follows local draft changes and undo.
+- **Absence calendar** shows the previous, selected and following months. Navigate with the arrow keys or the month selector. Day counts are distinct employees across loaded kitchens. Select a day for the requests, locations and statuses. The calendar omits private reasons. Refreshing this panel preserves local shift edits.
+- **Rule violation** lists warnings from the last saved draft. Search for an employee or rule. Shift warnings link back to the date, and weekly warnings have no single date.
+- **Audit** covers the latest 100 changes per loaded kitchen across all weeks. Filter by editor, employee, text, location, event or date of edit. Expand a change to compare its recorded values. Audit and warning filters are separate from the employee grid. Columns can be hidden or restored.
+
 ### Access and audit
 
 The server re-reads role and area/kitchen scope on each request. Area and kitchen managers cannot use legacy staff/PIN management, payroll reports, imports, updates or administration. Existing owners keep full legacy access. Scope changes and scheduling mutations are audited. Audit history is read-only in the workspace; there is no manager action to rewrite it.
@@ -103,7 +121,7 @@ The server re-reads role and area/kitchen scope on each request. Area and kitche
 | Forecasts and budgets | Daily figures, historical weekday sales suggestions, hourly sales, peak periods, calculated hours and basic costs |
 | Audit, CSV, print/PDF | Implemented |
 | Break placement | Optional per shift or multi-edit, with editable threshold and duration |
-| Optimisation and automated demand forecasting | Not implemented |
+| Schedule generation | Reviewed matching of open shifts and entered demand against eligible employees. No global optimiser or automatic demand forecast. |
 | Staff self-service, shift offers/bidding, notification delivery | Not implemented |
 | Pay codes and qualifications | Kitchen-specific codes and dated profile checks. UKG payroll and contract rules remain unverified. |
 | UKG integrations, payroll export equivalence, full report catalogue | Not implemented |
@@ -120,4 +138,4 @@ Use Forecast sales by hour to enter amounts or distribute a daily total proporti
 
 `tests/workforce.php` contains pure date/time checks and MySQL integration tests. It will run database mutations only against a disposable database whose name starts with `rota_test`. `tests/workforce-http.py` checks sign-in routing, owner-only legacy routes, scope denial and missing-CSRF rejection. `tests/workforce-ui.cjs` uses jsdom for interface event workflows. These are development checks, not runtime dependencies.
 
-The GitHub workflow runs PHP 7.4 and 8.3 against MySQL 8. The PHP 8.3 job also runs `tests/workforce-browser.cjs` in Chrome against the disposable test server. It checks the weekly grid, pinned employee column, daily quarter-hour view, drawer dimensions, theme colour and shift cancellation at five desktop, tablet and phone sizes. The browser test blocks requests to outside hosts and writes other than the fixture login. Check final styling and printed output on the devices used at each site before rollout.
+The GitHub workflow runs PHP 7.4 and 8.3 against MySQL 8. The PHP 8.3 job also runs `tests/workforce-browser.cjs` in Chrome against the disposable test server. It checks the weekly grid, pinned employee column, daily quarter-hour view, drawer dimensions, theme colour and shift cancellation at five desktop, tablet and phone sizes. It also exercises planning, undo, template search, timeline controls, coverage, calendar navigation and filters. The browser test blocks requests to outside hosts and writes other than the fixture login. Check final styling and printed output on the devices used at each site before rollout.
